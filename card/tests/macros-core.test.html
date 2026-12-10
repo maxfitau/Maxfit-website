@@ -240,6 +240,12 @@
   const rw = C.weekRecap(rSets, "2026-10-05");
   eq("recap: week totals", [rw.totalKg, rw.prevKg, rw.sets, rw.workouts], [1480, 800, 3, 2]);
   eq("recap: a new best only beats earlier weeks", rw.bests.map((b) => `${b.exercise} ${b.kg}x${b.reps}`), ["Bench 80x11"]);
+  // A gym's own machine (2026-12-10): bests only compare within that gym.
+  const press = (date, kg, gym) => ({ date, exercise: "Chest Press", kg, reps: 8, gym, atGym: gym.toLowerCase() });
+  const gymSets = [press("2026-09-28", 40, "Anytime"), press("2026-09-29", 60, "Goodlife"), press("2026-10-06", 45, "Anytime"), press("2026-10-07", 55, "Goodlife")];
+  eq("recap: a best at one gym counts even when another gym is heavier", C.weekRecap(gymSets, "2026-10-05").bests.map((b) => `${b.kg} at ${b.gym}`), ["45 at Anytime"]);
+  eq("recap: first week at a new gym is not a best", C.weekRecap([press("2026-09-28", 40, "Anytime"), press("2026-10-06", 90, "Goodlife")], "2026-10-05").bests, []);
+  eq("recap: kilos moved still adds every gym", C.weekRecap(gymSets, "2026-10-05").totalKg, 800);
   eq("recap: thousands", C.thousands(31642), "31,642");
   // The meal planner (2026-10-29): the client's picks and serves
   const it = (name, grams, kcal, p, extra) => Object.assign({ name, grams, kcal, protein_g: p, carbs_g: 0, fat_g: 0, aisle: "Pantry" }, extra || {});

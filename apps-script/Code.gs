@@ -28,11 +28,14 @@ const LOGGED_SETS_SHEET_NAME = "Logged Sets";
 // Family grocery list — same by-name lookup as the workout tabs above, for
 // the same reason (setupGrocerySheet() creates it, so there's no gid yet).
 const GROCERY_SHEET_NAME = "Grocery Items";
+const GYMS_SHEET_NAME = "Gyms";
+const GYMS_HEADER_ = ["On", "Gym", "Suburb", "Added By", "Added"];
+const GYM_ALWAYS_ = ["Home", "Park / outdoors"]; // always offered by the app; never rows on the tab
 
 // Changes whenever this file does, and is shown when you open the deployed
 // URL in a browser (see doGet) — the quick way to tell whether a redeploy
 // actually took, instead of guessing from behaviour.
-const BACKEND_VERSION = "2026-11-18a";
+const BACKEND_VERSION = "2026-12-10a";
 
 function getSheetByGid_(gid) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -92,7 +95,7 @@ function backfillTokens() {
 function setupWorkoutSheets() {
   getOrCreateSheetByName_(EXERCISES_SHEET_NAME, ["Name", "Movement", "Body Part", "Default Starting Weight (kg)"]);
   getOrCreateSheetByName_(WORKOUT_EXERCISES_SHEET_NAME, ["Client", "Workout Name", "Order", "Exercise", "Target Sets", "Target Reps", "Days", "Workout Order", "Exercise Notes", "Workout Notes", "Superset", "Superset Rest", "Block Type", "Work Seconds", "Rest Seconds", "Combos", "Run By", "Easier Option", "Drop Sets"]);
-  getOrCreateSheetByName_(LOGGED_SETS_SHEET_NAME, ["Client", "Workout Name", "Exercise", "Set Number", "Weight (kg)", "Reps", "Date", "Timestamp", "Notes", "Duration (s)", "Type", "Distance (km)"]);
+  getOrCreateSheetByName_(LOGGED_SETS_SHEET_NAME, ["Client", "Workout Name", "Exercise", "Set Number", "Weight (kg)", "Reps", "Date", "Timestamp", "Notes", "Duration (s)", "Type", "Distance (km)", "Gym"]);
   Logger.log("Workout sheets ready.");
 }
 
@@ -816,6 +819,9 @@ function doPost(e) {
   }
   if (action === "saveWorkoutSession") {
     return withLock_(() => handleSaveWorkoutSession_(payload));
+  }
+  if (action === "addGym") {
+    return withLock_(() => handleAddGym_(payload));
   }
   if (action === "bookingInfo") {
     return handleBookingInfo_(payload); // read-only, so no lock
@@ -2433,7 +2439,73 @@ function ensureLoggedSetsColumns_(sheet) {
     // "walk", Weight/Reps still 0, Duration still the time — this is just
     // the extra number neither of those already carries.
     "Distance (km)",
+    // Which gym the set was done at (2026-12-10). Blank on older rows, and
+    // on runs, walks and pad rounds.
+    "Gym",
   ]);
+}
+
+/**
+ * One-time (safe to re-run): run from the editor. Creates the Gyms tab with its
+ * headers only, and adds the Gym column to Logged Sets. Never overwrites or
+ * removes anything already there. Clients add the gyms themselves from the app;
+ * set On to N to stop one being offered (sets logged there keep its name).
+ */
+function seedGyms() {
+  getOrCreateSheetByName_(GYMS_SHEET_NAME, GYMS_HEADER_);
+  const logged = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(LOGGED_SETS_SHEET_NAME);
+  if (logged) ensureLoggedSetsColumns_(logged);
+  Logger.log("Gyms tab ready.");
+}
+
+/** "Anytime Leichhardt" and "anytime-leichhardt" are the same gym. Same rule as gymKey in card/sheet.js. */
+function gymKey_(name) {
+  return String(name || "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+/**
+ * A client adding the gym they train at ("+ Add my gym"). No PIN, like adding
+ * an exercise. A near-duplicate (same name ignoring capitals, spaces and
+ * punctuation) is never added twice: the one already there is sent back, even
+ * if Max has switched it off (it stays off).
+ */
+function handleAddGym_(payload) {
+  const name = String(payload.name || "").replace(/\s+/g, " ").trim().slice(0, 40);
+  const suburb = String(payload.suburb || "").replace(/\s+/g, " ").trim().slice(0, 40);
+  const key = gymKey_(name);
+  if (!key) return jsonResponse_({ status: "error", message: "Type the gym's name." });
+
+  const always = GYM_ALWAYS_.find((n) => gymKey_(n) === key);
+  if (always) return jsonResponse_({ status: "success", existing: true, gym: { name: always, suburb: "" } });
+
+  const sheet = getOrCreateSheetByName_(GYMS_SHEET_NAME, GYMS_HEADER_);
+  const header = ensureColumns_(sheet, GYMS_HEADER_);
+  const col = {
+    on: findColumn_(header, "On"),
+    gym: findColumn_(header, "Gym"),
+    suburb: findColumn_(header, "Suburb"),
+    addedBy: findColumn_(header, "Added By"),
+    added: findColumn_(header, "Added"),
+  };
+  const lastRow = sheet.getLastRow();
+  if (lastRow >= 2) {
+    const rows = sheet.getRange(2, 1, lastRow - 1, header.length).getDisplayValues();
+    const matches = rows.filter((r) => gymKey_(r[col.gym]) === key);
+    // Prefer one that's switched on.
+    const match = matches.find((r) => !/^n/i.test(String(r[col.on]).trim())) || matches[0];
+    if (match) {
+      return jsonResponse_({ status: "success", existing: true, gym: { name: String(match[col.gym]).trim(), suburb: String(match[col.suburb]).trim() } });
+    }
+  }
+
+  const row = new Array(header.length).fill("");
+  row[col.on] = "Y";
+  row[col.gym] = cleanNote_(name, 40);
+  row[col.suburb] = cleanNote_(suburb, 40);
+  row[col.addedBy] = String(payload.addedBy || "").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 60);
+  row[col.added] = Utilities.formatDate(new Date(), TIMEZONE, "yyyy-MM-dd");
+  sheet.getRange(sheet.getLastRow() + 1, 1, 1, header.length).setValues([row]);
+  return jsonResponse_({ status: "success", existing: false, gym: { name, suburb } });
 }
 
 /**
@@ -2563,6 +2635,7 @@ function handleSaveWorkoutSession_(payload) {
     duration: findColumn_(header, "Duration (s)"),
     type: findColumn_(header, "Type"),
     distance: findColumn_(header, "Distance (km)"),
+    gym: findColumn_(header, "Gym"),
   };
 
   const now = new Date();
@@ -2632,6 +2705,8 @@ function handleSaveWorkoutSession_(payload) {
       const distance = Number(s.distance);
       if (Number.isFinite(distance) && distance >= 0) rowValues[col.distance] = distance;
     }
+    // Where this set was done. Pad work, runs and walks aren't tied to a gym.
+    if (col.gym >= 0 && s.type !== "pads" && s.type !== "run" && s.type !== "walk") rowValues[col.gym] = cleanNote_(s.gym, 40);
     newRows.push(rowValues);
   }
 

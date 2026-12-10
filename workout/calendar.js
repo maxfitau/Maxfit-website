@@ -74,7 +74,7 @@ let viewMonth = today.getMonth(); // 0-indexed
 // dateKey -> { [workoutName]: { notes, exercises: { [exerciseName]: [{ setNumber, weight, reps }] } } }
 let byDate = {};
 
-function addSet(dateKey, workoutName, exerciseName, setNumber, weight, reps, notes, duration, type, distance) {
+function addSet(dateKey, workoutName, exerciseName, setNumber, weight, reps, notes, duration, type, distance, gym) {
   if (!byDate[dateKey]) byDate[dateKey] = {};
   const wName = workoutName || "Workout";
   if (!byDate[dateKey][wName]) byDate[dateKey][wName] = { notes: "", exercises: {} };
@@ -93,8 +93,9 @@ function addSet(dateKey, workoutName, exerciseName, setNumber, weight, reps, not
     existing.duration = duration;
     existing.type = type;
     existing.distance = distance;
+    existing.gym = gym;
   } else {
-    list.push({ setNumber, weight, reps, duration, type, distance });
+    list.push({ setNumber, weight, reps, duration, type, distance, gym });
   }
   if (notes) byDate[dateKey][wName].notes = notes;
 }
@@ -185,6 +186,7 @@ async function saveDay_() {
         if (Number.isFinite(s.duration)) set.duration = s.duration;
         if (s.type === "round" || s.type === "pads" || s.type === "run" || s.type === "walk" || s.type === "interval" || s.type === "amrap") set.type = s.type;
         if (Number.isFinite(s.distance)) set.distance = s.distance;
+        if (s.gym) set.gym = s.gym; // the whole day is re-saved, so the gym has to go back with it
         sets.push(set);
       }
     }
@@ -273,6 +275,18 @@ function renderDay_() {
       }
     }
     section.appendChild(name);
+
+    // Where it was done (2026-12-10). Usually one; two if they changed gym part-way. Nothing for runs, walks, pads and older sessions.
+    const gyms = [];
+    Object.values(workout.exercises).forEach((list) => list.forEach((s) => {
+      if (s.gym && !gyms.some((g) => gymKey(g) === gymKey(s.gym))) gyms.push(s.gym);
+    }));
+    if (gyms.length) {
+      const where = document.createElement("p");
+      where.className = "calendar__detail-gym";
+      where.textContent = gyms.join(" · ");
+      section.appendChild(where);
+    }
 
     if (noteText) {
       const notes = document.createElement("p");
@@ -379,7 +393,7 @@ function buildExerciseEditor_(workoutName, exerciseName) {
     snapshotForUndo_();
     const list = dayState.workouts[workoutName].exercises[exerciseName];
     const last = list[list.length - 1];
-    list.push({ setNumber: list.length + 1, weight: last ? last.weight : 0, reps: last ? last.reps : 0 });
+    list.push({ setNumber: list.length + 1, weight: last ? last.weight : 0, reps: last ? last.reps : 0, gym: last ? last.gym : undefined });
     commitDayChange_();
   });
   wrap.appendChild(addSetBtn);
@@ -521,8 +535,9 @@ async function reloadHistory_() {
     const duration = col.duration >= 0 ? Number(r[col.duration]) : NaN;
     const type = col.type >= 0 ? String(r[col.type] || "").trim() : "";
     const distance = col.distance >= 0 ? Number(r[col.distance]) : NaN;
+    const gym = col.gym >= 0 ? String(r[col.gym] || "").trim() : "";
 
-    addSet(dateKey, workoutName, exerciseName, Number.isFinite(setNumber) ? setNumber : 0, weight, reps, notes, Number.isFinite(duration) ? duration : undefined, type || undefined, Number.isFinite(distance) ? distance : undefined);
+    addSet(dateKey, workoutName, exerciseName, Number.isFinite(setNumber) ? setNumber : 0, weight, reps, notes, Number.isFinite(duration) ? duration : undefined, type || undefined, Number.isFinite(distance) ? distance : undefined, gym || undefined);
   }
 }
 

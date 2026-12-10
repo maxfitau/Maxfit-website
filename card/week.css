@@ -343,6 +343,13 @@ body.week-sheet-open {
   color: var(--white);
 }
 
+.week-pb__gym {
+  display: block;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--grey);
+}
+
 .week-pb__val {
   font-family: var(--font-head);
   font-weight: 800;

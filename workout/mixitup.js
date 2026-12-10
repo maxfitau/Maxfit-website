@@ -406,7 +406,20 @@
     wrap.appendChild(elseFieldLabel_("Level"));
     wrap.appendChild(chipRow(LEVELS, state.level, (v) => { state.level = v; levelStore(shared).set(v); }));
     wrap.appendChild(elseFieldLabel_("Where"));
-    wrap.appendChild(chipRow(WHERES, state.where, (v) => (state.where = v)));
+    wrap.appendChild(chipRow(WHERES, state.where, (v) => {
+      state.where = v;
+      state.gym = gymFor(shared, v);
+      gymPill.setGym(state.gym);
+    }));
+
+    // Which gym this gets logged against (workout/gym.js), asked on START if never chosen.
+    wrap.appendChild(elseFieldLabel_("Training at"));
+    state.gym = gymFor(shared, state.where);
+    const gymRow = h("div", "workout__pills");
+    const gymPill = GymPicker.pill(() => pickGym(shared, state, () => gymPill.setGym(state.gym)));
+    gymPill.setGym(state.gym);
+    gymRow.appendChild(gymPill);
+    wrap.appendChild(gymRow);
 
     const msg = h("p", "workout__else-error");
     msg.hidden = true;
@@ -438,6 +451,26 @@
     showElseOverlay_(wrap);
   }
 
+  /** The gym to start on: their usual one, except "At home" means Home (or the park, if that's their usual). */
+  function gymFor(shared, where) {
+    const usual = GymPicker.defaultGym(shared, coachMode);
+    const outside = GYM_ALWAYS.some((n) => gymKey(n) === gymKey(usual));
+    if (where === WHERES[1]) return outside ? usual : GYM_ALWAYS[0];
+    return outside ? GymPicker.recents(shared)[0] || "" : usual;
+  }
+
+  function pickGym(shared, state, then) {
+    GymPicker.open({
+      shared,
+      current: state.gym,
+      onPick: (name) => {
+        state.gym = name;
+        GymPicker.remember(shared.clientSlug, name);
+        then();
+      },
+    });
+  }
+
   // ---- reveal --------------------------------------------------------------
 
   function reveal(shared, state, list, current) {
@@ -456,9 +489,14 @@
     plan.blocks.forEach((b) => lines.appendChild(h("li", "", describeBlock(b))));
     wrap.appendChild(lines);
 
-    wrap.appendChild(btn("workout__else-primary-btn mix__start", "START", () => {
+    wrap.appendChild(btn("workout__else-primary-btn mix__start", "START", function start() {
+      if (!state.gym) {
+        pickGym(shared, state, start);
+        return;
+      }
+      GymPicker.remember(shared.clientSlug, state.gym);
       pushHistory(shared, plan.name);
-      startPlayer(shared, plan);
+      startPlayer(shared, plan, state.gym);
     }));
     wrap.appendChild(btn("workout__else-secondary-btn", "Shuffle again", () => reveal(shared, state, list, plan)));
     wrap.appendChild(btn("mix__link", "Back", () => openSetup(shared)));
@@ -495,11 +533,11 @@
   const beep = () => { tone(1200, 120, 0); tone(1200, 120, 180); };
   const buzz = (p) => { if (navigator.vibrate) navigator.vibrate(p); };
 
-  function startPlayer(shared, plan) {
+  function startPlayer(shared, plan, gym) {
     unlockAudio_();
     const segs = compile(plan);
     session = {
-      shared, plan, segs, idx: 0, paused: false, remainingMs: 0, endAt: 0, segTotalMs: 0,
+      shared, plan, gym, segs, idx: 0, paused: false, remainingMs: 0, endAt: 0, segTotalMs: 0,
       soundOn: soundPref(), rowsBySeg: new Map(), pausedAt: 0, pausedTotal: 0, startedAt: Date.now(), warned: false, finished: false,
       draftKey: draftKey(shared.clientSlug, workoutLabel(plan.name), shared.date), rev: 0,
     };
@@ -518,7 +556,7 @@
 
   function allRows() {
     const out = [];
-    session.segs.forEach((s) => { const r = session.rowsBySeg.get(s.index); if (r) out.push(...r); });
+    session.segs.forEach((s) => { const r = session.rowsBySeg.get(s.index); if (r) out.push(...r.map((row) => ({ ...row, gym: session.gym }))); });
     return out;
   }
 

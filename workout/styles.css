@@ -3770,3 +3770,143 @@ main#workout.card::before {
   #workout .workout__set--compact .workout__set-tick { width: 48px; height: 48px; }
   .view--showall .workout__showall-labels { grid-template-columns: 30px 1fr 1fr 48px; padding: 6px 26px; }
 }
+
+/* ==========================================================================
+   Which gym (2026-12-10): the header pill, the "Where are you training
+   today?" sheet (workout/gym.js) and the first-time-on-this-machine line.
+   Not scoped to #workout: the sheet and the setup overlays sit outside it.
+   ========================================================================== */
+
+.workout__pill--gym,
+#workout .workout__pill--gym {
+  min-height: 48px;
+  max-width: 100%;
+  font-size: 16px;
+}
+
+.workout__pill--gym[hidden] {
+  display: none;
+}
+
+.workout__pill--gym .workout__pill-text {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.workout__sheet.workout__gym-sheet {
+  z-index: 70; /* above the setup overlays it can be opened from */
+}
+
+.workout__sheet.workout__gym-sheet[hidden] {
+  display: none;
+}
+
+.workout__gym-sheet .workout__sheet-panel > * {
+  flex-shrink: 0;
+}
+
+.workout__gym-options {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.workout__gym-option {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  width: 100%;
+  min-height: 56px;
+  padding: 10px 16px;
+  text-align: left;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.workout__gym-option.is-current {
+  border-color: var(--red);
+  background: rgba(224, 0, 0, 0.08);
+}
+
+.workout__gym-option-name {
+  font-family: var(--font-body);
+  font-weight: 600;
+  font-size: 18px;
+  color: var(--white);
+  overflow-wrap: anywhere;
+}
+
+.workout__gym-option-sub {
+  font-family: var(--font-body);
+  font-size: 14px;
+  color: var(--grey);
+}
+
+.workout__gym-option--add .workout__gym-option-name {
+  color: var(--red);
+}
+
+.workout__gym-link {
+  align-self: center;
+  min-height: 48px;
+  padding: 0 16px;
+  font-family: var(--font-body);
+  font-weight: 600;
+  font-size: 16px;
+  color: var(--grey);
+  background: none;
+  border: none;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.workout__gym-results {
+  max-height: 38vh;
+  max-height: 38dvh;
+  overflow-y: auto;
+}
+
+.workout__gym-results > * {
+  flex-shrink: 0;
+}
+
+.workout__gym-empty,
+.workout__gym-confirm {
+  margin: 0;
+  font-family: var(--font-body);
+  font-size: 16px;
+  line-height: 1.45;
+  color: var(--grey);
+}
+
+.workout__gym-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.workout__gym-field-label {
+  font-family: var(--font-body);
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--grey);
+}
+
+.workout__gym-note {
+  margin: 0;
+  font-family: var(--font-body);
+  font-size: 15px;
+  line-height: 1.4;
+  color: var(--grey);
+}
+
+#workout .workout__set-last--elsewhere {
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}

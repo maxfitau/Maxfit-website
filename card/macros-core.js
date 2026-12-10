@@ -721,7 +721,9 @@ const MacroCore = (function () {
    * ([{ date, exercise, kg, reps }]): total kilos moved (kg × reps), sets,
    * workouts (days with sets), the week before's total, and new personal
    * bests: lifts whose best set (by estimated one-rep max) beat every
-   * earlier week, biggest jump first.
+   * earlier week, biggest jump first. A set on a gym's own machine carries
+   * atGym (and gym, for display), and is only compared with earlier sets
+   * there; free weights leave atGym off and compare with everything.
    */
   function weekRecap(sets, weekStart) {
     const weekEnd = addDays(weekStart, 6);
@@ -729,21 +731,22 @@ const MacroCore = (function () {
     const inWeek = sets.filter((s) => s.date >= weekStart && s.date <= weekEnd);
     const volume = (list) => list.reduce((t, s) => t + (Number(s.kg) || 0) * (Number(s.reps) || 0), 0);
     const before = {};
+    const bestKey = (s) => liftKey(s.exercise) + (s.atGym === undefined ? "" : "@" + s.atGym);
     sets.forEach((s) => {
       if (s.date >= weekStart || !(Number(s.kg) > 0)) return;
-      const k = liftKey(s.exercise);
+      const k = bestKey(s);
       before[k] = Math.max(before[k] || 0, estOneRepMax(s.kg, s.reps));
     });
     const bestThisWeek = {};
     inWeek.forEach((s) => {
       if (!(Number(s.kg) > 0)) return;
-      const k = liftKey(s.exercise);
+      const k = bestKey(s);
       const e = estOneRepMax(s.kg, s.reps);
       if (!bestThisWeek[k] || e > bestThisWeek[k].e) bestThisWeek[k] = { e: e, set: s };
     });
     const bests = Object.keys(bestThisWeek)
       .filter((k) => before[k] && bestThisWeek[k].e > before[k] + 0.01)
-      .map((k) => ({ exercise: bestThisWeek[k].set.exercise, kg: Number(bestThisWeek[k].set.kg), reps: Number(bestThisWeek[k].set.reps), gain: bestThisWeek[k].e / before[k] - 1 }))
+      .map((k) => ({ exercise: bestThisWeek[k].set.exercise, gym: bestThisWeek[k].set.gym || "", kg: Number(bestThisWeek[k].set.kg), reps: Number(bestThisWeek[k].set.reps), gain: bestThisWeek[k].e / before[k] - 1 }))
       .sort((a, b) => b.gain - a.gain);
     return {
       weekStart: weekStart,

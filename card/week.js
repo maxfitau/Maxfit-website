@@ -122,7 +122,11 @@ const WeekCard = (function () {
   }
 
   async function loadSets() {
-    const { rows, col } = await fetchLoggedSets(slug);
+    const [{ rows, col }, shared] = await Promise.all([
+      fetchLoggedSets(slug),
+      // Which exercises compare across gyms. If this can't load, each gym is kept apart.
+      fetchExercises().then(sharedExerciseNames).catch(() => new Set()),
+    ]);
     const mine = rows.filter((r) => String(r[col.client] || "").trim().toLowerCase() === slug);
     sets = mine
       // Boxing rounds (client-run or pads) and runs/walks never count toward
@@ -134,7 +138,15 @@ const WeekCard = (function () {
         const t = col.type >= 0 ? String(r[col.type] || "").trim().toLowerCase() : "";
         return t !== "round" && t !== "pads" && t !== "run" && t !== "walk" && t !== "interval" && t !== "amrap";
       })
-      .map((r) => ({ date: ymd(r[col.date]), exercise: String(r[col.exercise] || "").trim(), kg: Number(r[col.weight]) || 0, reps: Number(r[col.reps]) || 0 }))
+      .map((r) => {
+        const set = { date: ymd(r[col.date]), exercise: String(r[col.exercise] || "").trim(), kg: Number(r[col.weight]) || 0, reps: Number(r[col.reps]) || 0 };
+        if (!shared.has(set.exercise.toLowerCase())) {
+          // A gym's own machine: personal bests only compare with the same gym.
+          set.gym = col.gym >= 0 ? String(r[col.gym] || "").trim() : "";
+          set.atGym = gymKey(set.gym);
+        }
+        return set;
+      })
       .filter((s) => s.date && s.exercise);
     cardioRows =
       col.type < 0 || col.distance < 0
@@ -330,7 +342,7 @@ const WeekCard = (function () {
         '<div class="week-card"><h3 class="week-h">'+MaxIcon("trophy")+'New personal bests</h3>' +
         r.bests
           .slice(0, 3)
-          .map((b) => `<div class="week-pb"><span class="week-pb__name">${esc(b.exercise)}</span><span class="week-pb__val">${esc(b.kg)} kg × ${esc(b.reps)}</span></div>`)
+          .map((b) => `<div class="week-pb"><span class="week-pb__name">${esc(b.exercise)}${b.gym ? ` <small class="week-pb__gym">at ${esc(b.gym)}</small>` : ""}</span><span class="week-pb__val">${esc(b.kg)} kg × ${esc(b.reps)}</span></div>`)
           .join("") +
         (r.bests.length > 3 ? `<p class="week-note">And ${r.bests.length - 3} more. Nice work.</p>` : '<p class="week-note">Nice work.</p>') +
         "</div>";

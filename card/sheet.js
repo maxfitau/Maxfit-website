@@ -309,6 +309,9 @@ function fetchLoggedSets(clientSlug) {
         // "walk" (Weight/Reps still 0), with its own Distance — Duration
         // above is still what carries the time.
         distance: findColumn(header, "Distance (km)"),
+        // Where the set was done (2026-12-10). Blank = unknown (every older
+        // row, and runs, walks and pad rounds). -1 until the sheet has it.
+        gym: findColumn(header, "Gym"),
       };
       return { header, rows, col };
     };
@@ -328,6 +331,73 @@ function fetchLoggedSets(clientSlug) {
     ).then(({ rows, col }) => ({ rows, col }));
   }
   return loggedSetsPromises[slug];
+}
+
+// ---- Gyms (2026-12-10) ---------------------------------------------------
+//
+// Each gym has different machines, so 40 kg on one chest press isn't 40 kg on
+// another. Every logged set says which gym it was done at, and "last time",
+// personal bests and Strength Progress only compare like with like.
+
+const GYM_ALWAYS = ["Home", "Park / outdoors"]; // always offered; never rows on the Gyms tab
+
+/** "Anytime Leichhardt", "anytime-leichhardt" and "ANYTIME  LEICHHARDT" are the same gym. Code.gs has the same rule (gymKey_). */
+function gymKey(name) {
+  return String(name || "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+// Free weights weigh the same everywhere. EVERYTHING else (machine, cable,
+// plate-loaded, Smith machine, anything unlisted, and a blank cell) is tracked
+// per gym, so it's never wrongly mixed.
+const SHARED_EQUIPMENT_ = ["barbell", "dumbbell", "kettlebell", "bodyweight", "band", "resistance band", "none"];
+
+function isSharedEquipment(equipment) {
+  return SHARED_EQUIPMENT_.indexOf(String(equipment || "").trim().toLowerCase()) >= 0;
+}
+
+/** From fetchExercises(): the lowercase names of exercises whose numbers carry across gyms. A name that isn't on the list is tracked per gym. */
+function sharedExerciseNames({ rows, col }) {
+  const names = new Set();
+  if (col.equipment < 0 || col.name < 0) return names;
+  for (const r of rows) {
+    const name = String(r[col.name] || "").trim().toLowerCase();
+    if (name && isSharedEquipment(r[col.equipment])) names.add(name);
+  }
+  return names;
+}
+
+let gymsPromise;
+
+/**
+ * The "Gyms" tab: [{ name, suburb, on }]. Never rejects: no tab yet (Google
+ * then sends the FIRST tab, so the headers are checked) or no signal both
+ * give an empty list, and Home / Park / Add my gym still work.
+ */
+function fetchGyms() {
+  if (!gymsPromise) {
+    gymsPromise = fetch(gvizCsvUrl_("Gyms") + "&headers=1", { cache: "no-store" })
+      .then((res) => {
+        if (!res.ok) throw new Error("gyms fetch failed");
+        return res.text();
+      })
+      .then((text) => {
+        const [header, ...rows] = parseCSV(text);
+        const col = { on: findColumn(header, "On"), gym: findColumn(header, "Gym"), suburb: findColumn(header, "Suburb") };
+        if (col.on < 0 || col.gym < 0) return [];
+        return rows
+          .map((r) => ({
+            name: String(r[col.gym] || "").trim(),
+            suburb: col.suburb >= 0 ? String(r[col.suburb] || "").trim() : "",
+            on: !/^n/i.test(String(r[col.on] || "").trim()), // only "N" / "No" hides one
+          }))
+          .filter((g) => g.name);
+      })
+      .catch(() => {
+        gymsPromise = undefined; // try again next time it's asked for
+        return [];
+      });
+  }
+  return gymsPromise;
 }
 
 /**

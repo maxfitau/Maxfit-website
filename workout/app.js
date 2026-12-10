@@ -49,6 +49,11 @@
  * The coach can attach a tip to any exercise and a note to the whole workout
  * (workout/builder.html); they show under the exercise / above the list.
  *
+ * Every set also records which gym it was done at (workout/gym.js,
+ * 2026-12-10). Machines differ from gym to gym, so for anything that isn't a
+ * free weight or bodyweight, "last time" and personal bests only compare
+ * sessions at the same gym.
+ *
  * The weight prefill is what makes a normal week quick: every set opens with
  * the numbers from the client's most recent PREVIOUS session of that exact
  * exercise — regardless of which named workout it was logged under — so they
@@ -336,14 +341,18 @@ function formatWeight(n) {
  * Sheets exports that in this sheet's Australian DD/MM/YYYY, which
  * Date.parse() misreads or fails on.)
  *
- * Returns a Map of set number -> { weight, reps } for that one session, or
- * null if this exercise has never been logged before.
+ * `atGym` (2026-12-10), when given, only counts sets logged at that gym; rows
+ * with no gym never match one. Leave it out to look everywhere.
+ *
+ * Returns a Map of set number -> { weight, reps, gym } for that one session,
+ * or null if there isn't one.
  */
-function mostRecentSessionSets(setRows, col, clientSlug, exerciseName, beforeKey) {
+function mostRecentSessionSets(setRows, col, clientSlug, exerciseName, beforeKey, atGym) {
   let bestKey = -1;
   for (const row of setRows) {
     if (String(row[col.client] || "").trim().toLowerCase() !== clientSlug) continue;
     if (String(row[col.exercise] || "").trim().toLowerCase() !== exerciseName) continue;
+    if (!rowIsAtGym_(row, col, atGym)) continue;
     const key = col.date >= 0 ? dateSortKey(row[col.date]) : NaN;
     if (!Number.isFinite(key) || key >= beforeKey) continue;
     if (key > bestKey) bestKey = key;
@@ -354,15 +363,27 @@ function mostRecentSessionSets(setRows, col, clientSlug, exerciseName, beforeKey
   for (const row of setRows) {
     if (String(row[col.client] || "").trim().toLowerCase() !== clientSlug) continue;
     if (String(row[col.exercise] || "").trim().toLowerCase() !== exerciseName) continue;
+    if (!rowIsAtGym_(row, col, atGym)) continue;
     if (dateSortKey(col.date >= 0 ? row[col.date] : "") !== bestKey) continue;
 
     const setNumber = Number(row[col.setNumber]);
     const weight = Number(row[col.weight]);
     if (!Number.isFinite(setNumber) || !Number.isFinite(weight)) continue;
     const reps = Number(row[col.reps]);
-    bySetNumber.set(setNumber, { weight, reps: Number.isFinite(reps) ? reps : null });
+    bySetNumber.set(setNumber, { weight, reps: Number.isFinite(reps) ? reps : null, gym: rowGym_(row, col) });
   }
   return bySetNumber.size ? bySetNumber : null;
+}
+
+function rowGym_(row, col) {
+  return col.gym >= 0 ? String(row[col.gym] || "").trim() : "";
+}
+
+/** atGym undefined = any gym. Otherwise the row has to name that gym; a blank gym (either side) matches nothing. */
+function rowIsAtGym_(row, col, atGym) {
+  if (atGym === undefined) return true;
+  const wanted = gymKey(atGym);
+  return wanted !== "" && gymKey(rowGym_(row, col)) === wanted;
 }
 
 /**
@@ -370,13 +391,15 @@ function mostRecentSessionSets(setRows, col, clientSlug, exerciseName, beforeKey
  * weight; ties broken by more reps at that weight) — used only for the
  * review screen's "New Personal Best" card. Returns null if the sheet's
  * columns needed to tell can't be found, so that card never guesses.
+ * `atGym` as in mostRecentSessionSets.
  */
-function allTimeBestSet_(setRows, col, clientSlug, exerciseName) {
+function allTimeBestSet_(setRows, col, clientSlug, exerciseName, atGym) {
   if (col.weight < 0 || col.exercise < 0 || col.client < 0) return null;
   let best = null;
   for (const row of setRows) {
     if (String(row[col.client] || "").trim().toLowerCase() !== clientSlug) continue;
     if (String(row[col.exercise] || "").trim().toLowerCase() !== exerciseName) continue;
+    if (!rowIsAtGym_(row, col, atGym)) continue;
     const weight = Number(row[col.weight]);
     if (!Number.isFinite(weight)) continue;
     const reps = Number(row[col.reps]);
@@ -489,6 +512,7 @@ function allDraftKeys() {
 
 /** Sends one session to the sheet. Throws on anything but a clean success (offline, timeout, server error). */
 async function postSession(draft) {
+  GymPicker.flush(); // a gym added with no signal gets created now there is some
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), LOG_TIMEOUT_MS);
   try {
@@ -629,6 +653,20 @@ function markSetInvalid_(row, field, message) {
   }
 }
 
+/** "40 kg × 8", plus where it was when that wasn't this gym ("40 kg × 8 at Anytime Leichhardt"). */
+function lastTimeText_(last) {
+  const numbers = `${formatWeight(last.weight)} kg${Number.isFinite(last.reps) ? ` × ${last.reps}` : ""}`;
+  if (!last.elsewhere) return numbers;
+  return last.gym ? `${numbers} at ${last.gym}` : `${numbers} (gym not saved)`;
+}
+
+function buildFirstTimeNote_() {
+  const note = document.createElement("p");
+  note.className = "workout__gym-note";
+  note.textContent = "First time on this machine here — pick a starting weight.";
+  return note;
+}
+
 /**
  * initial: { weight, reps, saved, suggestion, last } — `saved` rows come
  * back from a draft/the sheet already committed; `suggestion` marks numbers
@@ -687,6 +725,11 @@ function buildSetRow(exercise, setNumber, initial, onSave, options) {
     if (initial.reps !== null && initial.reps !== undefined) row._suggestedReps = initial.reps;
     weightInput.placeholder = hasWeightSuggestion ? (isBodyweight && weightSuggestion === 0 ? "BW" : formatWeight(weightSuggestion)) : "kg";
     repsInput.placeholder = initial.reps !== null && initial.reps !== undefined ? String(initial.reps) : (exercise.reps || "reps");
+  } else if (!hasWeightSuggestion && row._last && row._last.elsewhere) {
+    // First time on this gym's machine: leave the box empty, so DONE can't
+    // save another machine's weight (or a 0) without them choosing one.
+    weightInput.placeholder = "kg";
+    repsInput.placeholder = exercise.reps || "reps";
   } else {
     // Simple view's steppers need a real number to nudge from — 0 when
     // there's no real suggestion, same as before, just no longer shown grey
@@ -741,7 +784,8 @@ function buildSetRow(exercise, setNumber, initial, onSave, options) {
 
     const last = document.createElement("p");
     last.className = "workout__set-last";
-    last.textContent = row._last ? `Last time: ${formatWeight(row._last.weight)} kg${Number.isFinite(row._last.reps) ? ` × ${row._last.reps}` : ""}` : "Last time: —";
+    last.textContent = row._last ? `Last time: ${lastTimeText_(row._last)}` : "Last time: —";
+    if (row._last && row._last.elsewhere) last.classList.add("workout__set-last--elsewhere"); // wraps, so the gym's name is never cut off
     row.appendChild(last);
 
     const weightWrap = document.createElement("div");
@@ -1020,6 +1064,7 @@ function snapshotRows_(ctx) {
     const key = `${row.dataset.exercise.toLowerCase()}|${row.dataset.setNumber}`;
     snap.set(key, {
       saved: row._saved ? { ...row._saved } : null,
+      gym: row._gym || "",
       touched: row._touched,
       weightText: row.querySelector(".workout__weight-input").value,
       repsText: row.querySelector(".workout__reps-input").value,
@@ -1037,6 +1082,7 @@ function applySnapshot_(row, snap) {
     row.querySelectorAll(".workout__weight-input--prefilled, .workout__reps-input--prefilled").forEach((el) => el.classList.remove("workout__weight-input--prefilled", "workout__reps-input--prefilled"));
   }
   row._saved = entry.saved ? { ...entry.saved } : null;
+  if (entry.gym) row._gym = entry.gym;
   row._touched = entry.touched;
   refreshRowState(row);
 }
@@ -1050,12 +1096,24 @@ function applySnapshot_(row, snap) {
 function buildExerciseSets_(ctx, exercise, savedSets, onSave, rowOptions) {
   const { clientSlug, setRows, setCol, startingWeights } = ctx;
   const key = exercise.name.toLowerCase();
-  const historySets = mostRecentSessionSets(setRows, setCol, clientSlug, key, ctx.beforeKey);
+  const perGym = isPerGym_(exercise.name);
+  // A machine's numbers only count at the gym that machine is in.
+  const historySets = mostRecentSessionSets(setRows, setCol, clientSlug, key, ctx.beforeKey, perGym ? ctx.gym || "" : undefined);
+  // Never done it at this gym: show what they did elsewhere, but don't fill it in.
+  const elsewhere = perGym && !historySets ? mostRecentSessionSets(setRows, setCol, clientSlug, key, ctx.beforeKey) : null;
   const maxHistSetNumber = historySets ? Math.max(...historySets.keys()) : 0;
   const firstSetHistory = historySets ? historySets.get(1) : null;
   const historyWeight = firstSetHistory ? firstSetHistory.weight : null;
-  const prefillWeight = historyWeight !== null ? historyWeight : (startingWeights[key] !== undefined ? startingWeights[key] : null);
+  const prefillWeight = elsewhere ? null : historyWeight !== null ? historyWeight : (startingWeights[key] !== undefined ? startingWeights[key] : null);
   const rows = [];
+
+  /** What the "Last time" line says for one set number. */
+  const lastFor = (setNumber) => {
+    if (historySets) return historySets.get(setNumber) || historySets.get(maxHistSetNumber) || null;
+    if (!elsewhere) return null;
+    const set = elsewhere.get(setNumber) || elsewhere.get(Math.max(...elsewhere.keys()));
+    return set ? { ...set, elsewhere: true } : null;
+  };
 
   function addRow(addedByClient) {
     const setNumber = rows.length + 1;
@@ -1063,13 +1121,14 @@ function buildExerciseSets_(ctx, exercise, savedSets, onSave, rowOptions) {
 
     const saved = savedSets.get(setNumber);
     if (saved) {
-      const histForSaved = historySets && (historySets.get(setNumber) || historySets.get(maxHistSetNumber));
-      initial = { weight: saved.weight, reps: saved.reps, saved: true, suggestion: false, last: histForSaved || null };
+      initial = { weight: saved.weight, reps: saved.reps, saved: true, suggestion: false, last: lastFor(setNumber) };
     } else if (addedByClient && rows.length) {
-      // An extra set is most likely "same again" — start from the set above.
-      const above = rowValues(rows[rows.length - 1]);
-      const histForExtra = historySets && (historySets.get(setNumber) || historySets.get(maxHistSetNumber));
-      if (above.valid) initial = { weight: above.weight, reps: above.reps, saved: false, suggestion: true, last: histForExtra || null };
+      // An extra set is most likely "same again" — start from the set above,
+      // unless that one was done on another gym's machine.
+      const previous = rows[rows.length - 1];
+      const above = rowValues(previous);
+      const otherMachine = perGym && previous._gym && gymKey(previous._gym) !== gymKey(ctx.gym);
+      if (above.valid && !otherMachine) initial = { weight: above.weight, reps: above.reps, saved: false, suggestion: true, last: lastFor(setNumber) };
     }
     if (!initial) {
       // Set-for-set against last session where possible (today's Set 2 gets
@@ -1078,7 +1137,7 @@ function buildExerciseSets_(ctx, exercise, savedSets, onSave, rowOptions) {
       // blind, since that's the closest known data point.
       const hist = historySets && (historySets.get(setNumber) || historySets.get(maxHistSetNumber));
       initial = {
-        last: hist || null,
+        last: lastFor(setNumber),
         weight: hist ? hist.weight : prefillWeight,
         reps: hist ? hist.reps : null,
         saved: false,
@@ -1086,6 +1145,7 @@ function buildExerciseSets_(ctx, exercise, savedSets, onSave, rowOptions) {
       };
     }
     const row = buildSetRow(exercise, setNumber, initial, onSave, rowOptions);
+    if (saved) row._gym = saved.gym || ""; // a saved set stays at the gym it was done at
     if (ctx.activeSnapshot) applySnapshot_(row, ctx.activeSnapshot);
     rows.push(row);
     return row;
@@ -1095,7 +1155,7 @@ function buildExerciseSets_(ctx, exercise, savedSets, onSave, rowOptions) {
   const initialRows = Math.max(exercise.sets, maxSavedSetNumber);
   for (let i = 0; i < initialRows; i++) addRow(false);
 
-  return { rows, addRow, historyWeight, prefillWeight };
+  return { rows, addRow, historyWeight, prefillWeight, firstTimeHere: Boolean(elsewhere) && !isBodyweightExercise_(exercise.name) };
 }
 
 /**
@@ -1369,6 +1429,7 @@ function buildBoxingItem_(ctx, exercise, saved) {
       _saved: savedRound ? { weight: 0, reps: 0 } : null,
       _duration: savedRound && Number.isFinite(savedRound.duration) ? savedRound.duration : null,
       _type: (savedRound && savedRound.type) || (item.runBy === "Coach" ? "pads" : "round"),
+      _gym: (savedRound && savedRound.gym) || "",
       _touched: false,
     };
     // A getter, not a plain property: dataset.exercise always reflects
@@ -1386,7 +1447,7 @@ function buildSavedByExercise_(sets) {
     const lower = s.exercise.toLowerCase();
     if (!map.has(lower)) map.set(lower, { name: s.exercise, sets: new Map() });
     // duration/type only mean anything for a boxing round — undefined for every normal set, harmless to carry along either way.
-    map.get(lower).sets.set(s.setNumber, { weight: s.weight, reps: s.reps, duration: s.duration, type: s.type });
+    map.get(lower).sets.set(s.setNumber, { weight: s.weight, reps: s.reps, duration: s.duration, type: s.type, gym: s.gym });
   }
   return map;
 }
@@ -1410,6 +1471,7 @@ function addExerciseToWorkout_(ctx, exerciseName) {
   }, ctx.rowOptions);
   ctx.items.push(item);
   relayoutCurrentView_(ctx);
+  if (ctx.needGym) ctx.needGym();
 }
 
 /**
@@ -1670,6 +1732,7 @@ function renderExerciseBody_(ctx, item) {
   wrap.appendChild(head);
 
   if (item.exercise.note) wrap.appendChild(buildExerciseTip_(item.exercise.note));
+  if (item.sets.firstTimeHere) wrap.appendChild(buildFirstTimeNote_());
 
   const setsWrap = document.createElement("div");
   setsWrap.className = "workout__sets";
@@ -2343,6 +2406,7 @@ function renderSupersetBody_(ctx, item) {
     block.className = "workout__ss-overview-row";
     block.appendChild(line);
     if (exercise.note) block.appendChild(buildExerciseTip_(exercise.note));
+    if (member.sets.firstTimeHere) block.appendChild(buildFirstTimeNote_());
     overview.appendChild(block);
     if (i < item.members.length - 1) {
       const div = document.createElement("div");
@@ -2584,7 +2648,9 @@ function checklistSummary_(item) {
   const savedN = itemSavedCount_(item);
   if (item.type === "exercise") {
     const lastRow = item.sets.rows.find((r) => r._last);
-    const lastText = lastRow ? ` · last ${formatWeight(lastRow._last.weight)}kg${Number.isFinite(lastRow._last.reps) ? ` × ${lastRow._last.reps}` : ""}` : "";
+    const lastText = !lastRow ? "" : lastRow._last.elsewhere
+      ? (item.sets.firstTimeHere ? " · first time here" : "")
+      : ` · last ${formatWeight(lastRow._last.weight)}kg${Number.isFinite(lastRow._last.reps) ? ` × ${lastRow._last.reps}` : ""}`;
     return `${savedN}/${total} set${total === 1 ? "" : "s"}${lastText}`;
   }
   if (item.type === "boxing") {
@@ -2853,8 +2919,9 @@ function layoutSimple_(ctx) {
 
     const last = document.createElement("p");
     last.className = "workout__simple-last";
-    last.textContent = step.row._last ? `Last time: ${formatWeight(step.row._last.weight)} kg${Number.isFinite(step.row._last.reps) ? ` × ${step.row._last.reps}` : ""}` : "No history yet";
+    last.textContent = step.row._last ? `Last time: ${lastTimeText_(step.row._last)}` : "No history yet";
     card.appendChild(last);
+    if ((step.kind === "superset" ? step.member.sets : step.item.sets).firstTimeHere) card.appendChild(buildFirstTimeNote_());
 
     const watchRow = document.createElement("div");
     watchRow.className = "workout__simple-watch-row";
@@ -2946,6 +3013,7 @@ function onFinishTapped_(ctx) {
     const values = rowValues(row);
     if (values.valid && (row._saved || row._touched)) {
       row._saved = { weight: values.weight, reps: values.reps };
+      if (!row._gym) row._gym = ctx.gym;
       refreshRowState(row);
     } else if (!row._saved && row._touched) {
       unfinished++;
@@ -2967,18 +3035,22 @@ function computePersonalBests_(ctx, sets) {
     if (s.type === "round" || s.type === "pads" || s.type === "interval" || s.type === "amrap") return; // timed work never counts toward a personal best
     const key = s.exercise.toLowerCase();
     if (hiddenFromProgress_.has(key)) return; // Max left it out of Strength Progress: its weights aren't comparable
-    const cur = byExercise.get(key);
+    const perGym = isPerGym_(s.exercise);
+    const group = perGym ? `${key}|${gymKey(s.gym)}` : key; // one machine exercise at two gyms is two separate bests
+    const cur = byExercise.get(group);
     if (!cur || s.weight > cur.weight || (s.weight === cur.weight && s.reps > cur.reps)) {
-      byExercise.set(key, { name: s.exercise, weight: s.weight, reps: s.reps });
+      byExercise.set(group, { key, perGym, gym: s.gym || "", name: s.exercise, weight: s.weight, reps: s.reps });
     }
   });
   const lines = [];
-  for (const [key, today] of byExercise) {
-    const prevBest = allTimeBestSet_(setRows, setCol, clientSlug, key);
+  for (const today of byExercise.values()) {
+    const prevBest = allTimeBestSet_(setRows, setCol, clientSlug, today.key, today.perGym ? today.gym : undefined);
+    // First time on this gym's machine, having done it elsewhere: a starting point, not a record.
+    if (today.perGym && !prevBest && allTimeBestSet_(setRows, setCol, clientSlug, today.key)) continue;
     const isPb = !prevBest
       || today.weight > prevBest.weight
       || (today.weight === prevBest.weight && (!Number.isFinite(prevBest.reps) || today.reps > prevBest.reps));
-    if (isPb) lines.push(`${today.name} — ${formatWeight(today.weight)}kg × ${today.reps}`);
+    if (isPb) lines.push(`${today.name} — ${formatWeight(today.weight)}kg × ${today.reps}${today.perGym && today.gym ? ` at ${today.gym}` : ""}`);
   }
   return lines;
 }
@@ -3339,6 +3411,12 @@ function buildWorkoutHead_(ctx, shared, workoutName) {
   timerPill.hidden = coachMode || !ctx.isToday;
   timerPill.innerHTML = `${CLOCK_ICON_SVG}<span class="workout__pill-text">0:00</span>`;
   pills.appendChild(timerPill);
+
+  const gymPill = GymPicker.pill(() => changeGym_(ctx, shared));
+  gymPill.hidden = !ctx.needsGym;
+  gymPill.setGym(ctx.gym);
+  ctx.gymPillEl = gymPill;
+  pills.appendChild(gymPill);
   wrap.appendChild(pills);
 
   const changedNote = document.createElement("p");
@@ -3415,6 +3493,64 @@ function changeDate(shared, value) {
   if (shared.current) renderWorkout(shared, shared.current.workoutName, shared.current.exercises, shared.current.opts);
 }
 
+// ---- Which gym (2026-12-10; the pill and sheet are workout/gym.js) ------
+
+/** Runs, walks and pad work don't ask. */
+function workoutNeedsGym_(exercises) {
+  return !exercises.length || exercises.some((ex) => !(ex.blockType === "Rounds" && ex.runBy === "Coach"));
+}
+
+/** The pill (or the first-ever question). Changing it once sets are saved asks first. */
+function changeGym_(ctx, shared) {
+  GymPicker.open({
+    shared,
+    current: ctx.gym,
+    onBack: ctx.gym ? undefined : () => showPicker(shared), // nothing chosen yet: answer it, or go back
+    onPick: (name) => {
+      if (ctx.dead || gymKey(name) === gymKey(ctx.gym)) return;
+      if (ctx.gym && allRows_(ctx).some((row) => row._saved && row._type !== "pads")) {
+        GymPicker.confirmChange(ctx.gym, name, () => applyGym_(ctx, name));
+      } else {
+        applyGym_(ctx, name);
+      }
+    },
+  });
+}
+
+function applyGym_(ctx, name) {
+  ctx.gym = name;
+  GymPicker.remember(ctx.clientSlug, name);
+  if (ctx.gymPillEl) ctx.gymPillEl.setGym(name);
+  const draft = readDraft(ctx.draftKey);
+  if (draft) writeDraft(ctx.draftKey, { ...draft, gym: name }); // so it's still chosen after a reload
+  rebuildSuggestions_(ctx);
+}
+
+/** Rebuilds every set row for the gym now chosen: saved sets and anything typed stay exactly as they are, the grey suggestions change. */
+function rebuildSuggestions_(ctx) {
+  ctx.activeSnapshot = snapshotRows_(ctx);
+  const rebuild = (exercise, old, onSave) => {
+    const saved = new Map();
+    old.rows.forEach((row) => {
+      if (row._saved) saved.set(Number(row.dataset.setNumber), { weight: row._saved.weight, reps: row._saved.reps, gym: row._gym });
+    });
+    const next = buildExerciseSets_(ctx, exercise, saved, onSave, ctx.rowOptions);
+    while (next.rows.length < old.rows.length) next.addRow(false);
+    return next;
+  };
+  ctx.items.forEach((item) => {
+    if (item.type === "exercise") item.sets = rebuild(item.exercise, item.sets, plainSetSaver_(ctx, item));
+    else if (item.type === "superset") item.members.forEach((m) => { m.sets = rebuild(m.exercise, m.sets, (row) => ctx.saveSet(row)); });
+  });
+  ctx.activeSnapshot = null;
+  if (ctx.currentView === "simple") {
+    ctx.simpleSteps = buildSimpleSteps_(ctx.items); // same steps in the same order, so they stay where they were
+    layoutSimple_(ctx);
+  } else {
+    relayoutCurrentView_(ctx);
+  }
+}
+
 // ---- Top-level render ---------------------------------------------------
 
 // Built once during the initial load (card/muscle-map.js's
@@ -3423,6 +3559,12 @@ function changeDate(shared, value) {
 // saved set's exercise name to its muscles — without an extra fetch.
 let exerciseIndex_ = { byExact: {}, byNormalized: {} };
 let hiddenFromProgress_ = new Set(); // exercises marked "Hide From Progress" on the Exercises tab (no personal-best card for them)
+let sharedExercises_ = new Set(); // free-weight and bodyweight exercises: their numbers carry across gyms (card/sheet.js)
+
+/** Everything that isn't a free weight or bodyweight is compared gym by gym. */
+function isPerGym_(name) {
+  return !sharedExercises_.has(String(name || "").trim().toLowerCase());
+}
 
 // "BW" only for a real bodyweight move (2026-11-19 fix) — the Exercises
 // tab's Equipment column is the source of truth; a handful of exercises
@@ -3495,6 +3637,16 @@ function renderWorkout(shared, workoutName, exercises, opts) {
     isCustomWorkout: !!(opts && opts.isCustom),
   };
   shared.currentCtx = ctx;
+  // Where they're training: picked just now (the boxing setup screen), else
+  // what this session already says, else the gym they used last.
+  ctx.needsGym = workoutNeedsGym_(exercises) || restored.sets.some((s) => s.type !== "pads");
+  ctx.gym = (opts && opts.gym) || (draft && draft.gym) || GymPicker.defaultGym(shared, coachMode);
+  if (opts) delete opts.gym;
+  ctx.needGym = () => {
+    ctx.needsGym = true;
+    if (ctx.gymPillEl) ctx.gymPillEl.hidden = false;
+    if (!ctx.gym) changeGym_(ctx, shared);
+  };
 
   /** Every set they've tapped the tick on, in on-screen order — using the numbers as last saved, not whatever's typed in the box right now. */
   ctx.collectSets = () => {
@@ -3511,6 +3663,7 @@ function renderWorkout(shared, workoutName, exercises, opts) {
       // Only a boxing round carries these (buildBoxingItem_/ctx.saveRound) — undefined on every normal set, which postSession already treats as "not there".
       if (row._duration !== undefined && row._duration !== null) entry.duration = row._duration;
       if (row._type) entry.type = row._type;
+      if (row._gym && row._type !== "pads") entry.gym = row._gym; // pad work isn't tied to a gym
       byExercise.get(row.dataset.exercise).push(entry);
     });
     return Array.from(byExercise.values()).flat();
@@ -3532,6 +3685,7 @@ function renderWorkout(shared, workoutName, exercises, opts) {
     const next = {
       schema: DRAFT_SCHEMA,
       clientSlug, workoutName, date: dateStr, sets, notes,
+      gym: ctx.gym,
       rev: (previous ? previous.rev || 0 : 0) + 1,
       pending: sets.length > 0,
       updatedAt: Date.now(),
@@ -3555,6 +3709,8 @@ function renderWorkout(shared, workoutName, exercises, opts) {
     }
     clearSetInvalid_(row);
     row._saved = { weight: values.weight, reps: values.reps };
+    if (!row._gym) row._gym = ctx.gym; // set once: editing a saved set never moves it to another gym
+    if (isToday && row._gym) GymPicker.remember(clientSlug, row._gym);
     // A blank box that saved via its grey suggestion now shows that
     // confirmed number as a real value, not an empty placeholder.
     const weightInput = row.querySelector(".workout__weight-input");
@@ -3575,6 +3731,8 @@ function renderWorkout(shared, workoutName, exercises, opts) {
     round._saved = { weight: 0, reps: 0 };
     round._duration = Math.max(0, Math.round(durationSeconds));
     round._touched = true;
+    if (!round._gym && round._type !== "pads") round._gym = ctx.gym;
+    if (isToday && round._gym) GymPicker.remember(clientSlug, round._gym);
     const before = readDraft(key);
     const after = ctx.persist();
     if (!before || !after || after.rev !== before.rev) els.done.hidden = true;
@@ -3587,6 +3745,7 @@ function renderWorkout(shared, workoutName, exercises, opts) {
   ctx.unsaveRound = (item, round) => {
     round._saved = null;
     round._duration = null;
+    round._gym = "";
     round._touched = false;
     ctx.persist();
     updateProgress_(ctx);
@@ -3608,6 +3767,9 @@ function renderWorkout(shared, workoutName, exercises, opts) {
   }
 
   renderCurrentView(ctx, takeTypedTrip_(key));
+  // Their first workout ever: ask where they are before the first set.
+  if (ctx.needsGym && !ctx.gym) changeGym_(ctx, shared);
+  else GymPicker.close();
 
   // Pre-fill the notes box (built fresh on the review screen) from the draft;
   // actual persistence of typed notes happens when the review screen opens
@@ -3633,6 +3795,7 @@ function renderWorkout(shared, workoutName, exercises, opts) {
       }, ctx.rowOptions);
       ctx.items.push(item);
       relayoutCurrentView_(ctx);
+      ctx.needGym();
     }
   }
 }
@@ -4215,6 +4378,26 @@ function openBoxingSessionSetup_(shared) {
   title.textContent = "Log a boxing session";
   wrap.appendChild(title);
 
+  wrap.appendChild(elseFieldLabel_("Training at"));
+  let gym = GymPicker.defaultGym(shared, coachMode);
+  const gymRow = document.createElement("div");
+  gymRow.className = "workout__pills";
+  /** then: carry on with what they tapped, once a gym is chosen. */
+  const pickGym = (then) => GymPicker.open({
+    shared,
+    current: gym,
+    onPick: (name) => {
+      gym = name;
+      GymPicker.remember(shared.clientSlug, name);
+      gymPill.setGym(name);
+      if (then) then();
+    },
+  });
+  const gymPill = GymPicker.pill(() => pickGym());
+  gymPill.setGym(gym);
+  gymRow.appendChild(gymPill);
+  wrap.appendChild(gymRow);
+
   let exerciseName = "Heavy Bag";
   wrap.appendChild(elseFieldLabel_("Exercise"));
   const exRow = document.createElement("div");
@@ -4267,7 +4450,11 @@ function openBoxingSessionSetup_(shared) {
   startBtn.type = "button";
   startBtn.className = "workout__else-primary-btn";
   startBtn.textContent = "START";
-  startBtn.addEventListener("click", () => {
+  startBtn.addEventListener("click", function start() {
+    if (!gym) {
+      pickGym(start);
+      return;
+    }
     const combo = comboInput.value.trim();
     const exercise = {
       workoutName: "Boxing", name: exerciseName, sets: rounds, reps: "",
@@ -4283,7 +4470,7 @@ function openBoxingSessionSetup_(shared) {
       event.preventDefault();
       showPicker(shared);
     };
-    renderWorkout(shared, "Boxing", [exercise], { isCustom: true });
+    renderWorkout(shared, "Boxing", [exercise], { isCustom: true, gym });
   });
   wrap.appendChild(startBtn);
 
@@ -4291,13 +4478,17 @@ function openBoxingSessionSetup_(shared) {
   alreadyBtn.type = "button";
   alreadyBtn.className = "workout__else-secondary-btn";
   alreadyBtn.textContent = "I've already done it";
-  alreadyBtn.addEventListener("click", async () => {
+  alreadyBtn.addEventListener("click", async function already() {
+    if (!gym) {
+      pickGym(already);
+      return;
+    }
     errorEl.hidden = true;
     alreadyBtn.disabled = true;
     alreadyBtn.textContent = "Saving…";
     const sets = [];
     for (let n = 1; n <= rounds; n++) {
-      sets.push({ exercise: exerciseName, setNumber: n, weight: 0, reps: 0, duration: workSeconds, type: "round" });
+      sets.push({ exercise: exerciseName, setNumber: n, weight: 0, reps: 0, duration: workSeconds, type: "round", gym });
     }
     const ok = await saveSimpleSession_(shared, "Boxing", sets, "");
     if (ok) {
@@ -4367,6 +4558,7 @@ function showPicker(shared) {
   els.done.hidden = true;
   stopWorkoutTimer();
   stopRestTimer();
+  GymPicker.close();
   const oldHead = document.querySelector(".workout__head");
   if (oldHead) oldHead.remove();
   els.pageTag.textContent = coachMode ? "Coach" : "Workout";
@@ -4455,7 +4647,9 @@ async function init() {
       fetchWorkoutExercises(),
       fetchLoggedSets(clientSlug),
       fetchExercises(),
+      GymPicker.load(), // never fails: no list still leaves Home, Park and Add my gym
     ]);
+    sharedExercises_ = sharedExerciseNames(exerciseDefaults);
 
     const clientExercises = workout.rows
       .filter((r) => String(r[workout.col.client] || "").trim().toLowerCase() === clientSlug)
@@ -4534,6 +4728,7 @@ async function init() {
 
   // Send off anything from an earlier day that was saved but never sent.
   flushOldDrafts(sydneyDateStr());
+  GymPicker.flush(); // and any gym added while offline
 
   // Infinity - Infinity is NaN, an invalid sort comparator result — a
   // large finite fallback keeps unordered workouts tied (and stable)
