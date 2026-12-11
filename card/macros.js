@@ -695,6 +695,12 @@
   function mealPlanCtx() {
     return {
       hideKcal: hideKcal(),
+      // Full access (2026-12-09): the backend sizes AI ideas to this
+      // client's own targets instead of generic serves (Macros.gs
+      // actionMealIdeas_); mealplan.js doesn't need to know, since the
+      // numbers it shows (kcal/protein per serve) are already correct
+      // either way — kept here for any future UI that wants to say so.
+      exempt: scopeExempt(),
       // For the planner: the client's own targets (to add a day up against),
       // and their saved meals, favourites, recent foods and Max's Foods list
       // to pick from, besides the AI ideas.
@@ -1040,9 +1046,9 @@
     return (state.plan && Number(state.plan.credits)) || 0;
   }
 
-  /** Diamond's features (Food Q&A, the meal planner): Diamond, or while they have pay-as-you-go uses. */
+  /** Diamond's features (Food Q&A, the meal planner): Diamond, while they have pay-as-you-go uses, or "Full access, no client guardrails" (2026-12-09 — that switch means full access, not just looser content). */
   function diamondOn() {
-    return fuelAi() && (tier() === "diamond" || credits() > 0);
+    return scopeExempt() || (fuelAi() && (tier() === "diamond" || credits() > 0));
   }
 
   /** No plan of their own, just pay-as-you-go uses. */
@@ -1050,9 +1056,9 @@
     return credits() > 0 && !(state.plan && state.plan.access);
   }
 
-  /** The shopping list: Gold and up, or pay-as-you-go uses. */
+  /** The shopping list: Gold and up, pay-as-you-go uses, or full access. */
   function goldOn() {
-    return fuelAi() && (MacroCore.tierRank(tier()) >= MacroCore.tierRank("gold") || credits() > 0);
+    return scopeExempt() || (fuelAi() && (MacroCore.tierRank(tier()) >= MacroCore.tierRank("gold") || credits() > 0));
   }
 
   const TIER_NAMES = { silver: "Silver", gold: "Gold", diamond: "Diamond" };
