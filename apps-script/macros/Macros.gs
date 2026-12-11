@@ -84,7 +84,7 @@
  * or change rows carrying their own id.
  */
 
-const MACROS_VERSION = "2026-11-24a";
+const MACROS_VERSION = "2026-12-09a";
 const TIMEZONE = "Australia/Sydney";
 const MAIN_SESSIONS_GID = 1169726169; // "Sessions Remaining" in the CRM sheet
 const CARD_URL = "https://maxfit.now/card/";
@@ -692,18 +692,29 @@ function creditsLeft_(slug, usageRows, creditRows) {
   return Math.max(0, added - spent);
 }
 
+// A generous daily cap for an exempt member (2026-12-09) — not literally
+// unlimited (Infinity doesn't survive JSON, and the card shows this number
+// on its meter), but high enough that Max or his brother never actually hit
+// it; "full access, no client guardrails" means usage isn't guardrailed
+// either, not only the advice itself.
+const EXEMPT_DAILY_AI = 999;
+
 /** { tier, used, limit, left, credits } for the meter on the card. */
 function aiToday_(member) {
   const slug = String(member.slug);
-  const plan = planFor_(member);
-  const limit = plan.access ? dailyAiFor_(plan.tier) : 0;
   const rows = readRows_("usage");
   const used = aiUsedToday_(slug, rows);
+  if (String(member.scope_exempt) === "Y") {
+    return { tier: "diamond", used: used, limit: EXEMPT_DAILY_AI, left: Math.max(0, EXEMPT_DAILY_AI - used), credits: creditsLeft_(slug, rows) };
+  }
+  const plan = planFor_(member);
+  const limit = plan.access ? dailyAiFor_(plan.tier) : 0;
   return { tier: plan.tier, used: used, limit: limit, left: Math.max(0, limit - used), credits: creditsLeft_(slug, rows) };
 }
 
-/** Diamond's features (Food Q&A, the meal planner): on Diamond, or while they have pay-as-you-go credits. */
+/** Diamond's features (Food Q&A, the meal planner): on Diamond, while they have pay-as-you-go credits, or "Full access, no client guardrails" (2026-12-09: that switch means full access, not just looser content — no client pays to unlock it for a person Max has personally exempted). */
 function hasDiamondFeatures_(member) {
+  if (String(member.scope_exempt) === "Y") return true;
   const plan = planFor_(member);
   if (plan.access && MacroCore.tierRank(plan.tier) >= MacroCore.tierRank("diamond")) return true;
   return creditsLeft_(String(member.slug)) > 0;
@@ -732,6 +743,7 @@ function planFor_(member) {
 /** Stops a Fuel AI action (photo/label scan, Describe it) unless this member has the plan. */
 function requireFuelAi_(member) {
   if (!aiOn_()) throw userError_("ai_off", "Fuel AI isn't switched on yet. Barcodes still work.");
+  if (String(member.scope_exempt) === "Y") return; // full access regardless of plan — see hasDiamondFeatures_
   if (planFor_(member).access) return;
   const slug = String(member.slug);
   const creditRows = readRows_("credits");
@@ -1724,8 +1736,9 @@ function actionCoachList_() {
 
 const MEAL_PLAN_AI_USES = 3;
 
-/** Shopping list: Gold and up (paying, a free month or the free week). */
+/** Shopping list: Gold and up (paying, a free month or the free week), or full access. */
 function hasShopping_(member) {
+  if (String(member.scope_exempt) === "Y") return true;
   const plan = planFor_(member);
   return (!!plan.access && MacroCore.tierRank(plan.tier) >= MacroCore.tierRank("gold")) || creditsLeft_(String(member.slug)) > 0;
 }
@@ -1888,6 +1901,26 @@ const MEAL_IDEAS_SYSTEM_PROMPT = [
   "- how_to is one short sentence on making it. emoji is one food emoji.",
 ].join("\n");
 
+// Per-client exemption (2026-12-09): someone Max has personally exempted
+// ("Full access, no client guardrails") gets ideas actually sized toward
+// their own saved targets, not generic standard serves — the same trusted,
+// unsupervised-with-their-own-numbers group as the exemption everywhere
+// else in Fuel. Everything else (shopping-list conventions, no invented
+// facts) stays the same as the normal prompt.
+const EXEMPT_MEAL_IDEAS_SYSTEM_PROMPT = [
+  "You suggest healthy everyday meal and snack ideas for clients of MaxFit, a personal trainer in Sydney, Australia. This client is someone Max has personally exempted from Fuel's usual limits, so — unlike a normal client — you can size ideas to their own numbers when given. Keep ideas simple, familiar and quick, with ingredients from Coles or Woolworths.",
+  "In line with the Australian Dietary Guidelines and the Australian Guide to Healthy Eating: plenty of vegetables and fruit, wholegrains, lean protein foods, and dairy or alternatives, with few discretionary foods. The client still chooses which ideas to use and how many serves; you're sizing the starting point, not their whole day.",
+  "Rules:",
+  "- Write exactly 4 ideas for each slot: breakfast, lunch, snack and dinner.",
+  "- If the client's own daily targets are given below, size each idea's serve toward that slot's rough share of the day (about 25% breakfast, 30% lunch, 10% snack, 35% dinner, adjusted by judgement) rather than a generic serve — a real one-adult portion, just tuned to their numbers. If no targets are given, fall back to one standard recipe serve, exactly like a normal client.",
+  "- Take the client's likes and dislikes into account: leave out foods they say they don't like or don't eat, and lean towards ones they like. Don't explain why or add any comment.",
+  "- Never invent facts about the client beyond what's given below. General information on supplements and common diets is fine if directly relevant to an idea (for example a protein-powder smoothie), but don't turn this into medical, condition-specific or pregnancy advice — that's still Food Q&A's job, not the planner's.",
+  "- items: name, amount_text the way they'd measure it at home (\"150 g\", \"1 cup\", \"2 slices\", \"1 tablespoon\"), grams for that serve (mL as grams for liquids), and that amount's kcal, protein_g, carbs_g and fat_g from Australian (FSANZ) values, keeping kcal close to 4 × protein + 4 × carbs + 9 × fat.",
+  "- For things bought whole (eggs, bananas, wraps, tins, fillets, slices), set count to how many in one serve and unit to the singular word (\"egg\", \"banana\"). Otherwise count 0 and unit \"\".",
+  "- Use the same shopping name for the same ingredient everywhere, so the shopping list adds up. Mark oils, sauces, spices, salt, honey and stock as pantry: true.",
+  "- how_to is one short sentence on making it. emoji is one food emoji.",
+].join("\n");
+
 /** One AI meal -> a clean meal whose items' kcal agree with 4/4/9 and whose numbers are sane. */
 function cleanPlanMeal_(raw) {
   const items = (raw.items || [])
@@ -1934,20 +1967,33 @@ function cleanPlanMeal_(raw) {
 /** The client's choices from Plan my week, checked. */
 
 /**
- * A fresh set of general meal ideas for the planner (Diamond, counts as 3 AI
- * uses like the old weekly plan). Standard recipe serves only; the client's
- * likes and dislikes are taken into account; nothing is sized to targets.
+ * A fresh set of meal ideas for the planner (Diamond, counts as 3 AI uses
+ * like the old weekly plan). Standard recipe serves only, nothing sized to
+ * targets — UNLESS member.scope_exempt, where ideas are sized toward their
+ * own saved targets instead (see EXEMPT_MEAL_IDEAS_SYSTEM_PROMPT). The
+ * client's likes and dislikes are taken into account either way.
  */
 function actionMealIdeas_(payload, member) {
   requireMealPlan_(member);
   const slug = String(member.slug);
+  const exempt = String(member.scope_exempt) === "Y";
   const likes = cleanText_(payload.likes, 200);
   const recent = recentFor_(slug, readRows_("logs")).map((r) => r.name).slice(0, 15);
-  const prompt = [
-    "Four general ideas for each of breakfast, lunch, snack and dinner.",
+  const promptLines = [
+    "Four " + (exempt ? "" : "general ") + "ideas for each of breakfast, lunch, snack and dinner.",
     "What the client likes or doesn't like: " + (likes ? '"' + likes.replace(/"/g, "'") + '"' : "nothing given") + ".",
     "Foods they already log (to lean towards familiar food): " + (recent.join(", ") || "none yet") + ".",
-  ].join("\n");
+  ];
+  if (exempt) {
+    const t = readRows_("targets").find((r) => String(r.slug) === slug);
+    promptLines.push(
+      t && Number(t.kcal) > 0
+        ? "The client's own daily targets: " + Math.round(Number(t.kcal)) + " kcal, " + Math.round(Number(t.protein_g) || 0) + "g protein, " +
+            Math.round(Number(t.carbs_g) || 0) + "g carbs, " + Math.round(Number(t.fat_g) || 0) + "g fat. Size ideas toward these."
+        : "The client hasn't set targets yet, so give standard recipe serves, same as any client."
+    );
+  }
+  const prompt = promptLines.join("\n");
 
   const rows = reserveAiUses_(member, ["ideas", "ideas (counts 3)", "ideas (counts 3)"], TEXT_MODEL, {
     diamond: true,
@@ -1971,7 +2017,7 @@ function actionMealIdeas_(payload, member) {
       payload: JSON.stringify({
         model: TEXT_MODEL,
         max_tokens: 9000,
-        system: [{ type: "text", text: MEAL_IDEAS_SYSTEM_PROMPT }],
+        system: [{ type: "text", text: exempt ? EXEMPT_MEAL_IDEAS_SYSTEM_PROMPT : MEAL_IDEAS_SYSTEM_PROMPT }],
         output_config: { format: { type: "json_schema", schema: mealIdeasSchema_() } },
         messages: [{ role: "user", content: prompt }],
       }),
