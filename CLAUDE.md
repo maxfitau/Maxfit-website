@@ -41,7 +41,7 @@ Max's brief: a complete UI overhaul from two reference mockups ("Performance × 
 - **Tested** (scratchpad, headless Chrome, Google's domains blocked): real `Code.gs` on fake sheets, 28 checks; the real pages against stubbed sheets and POSTs, 83 checks plus boxing rounds, the demo card and the weekly recap tile; `macros-core` 157/157 and `muscle-map` 609/609. **Not tested:** a real phone going offline, the real sheet.
 - **Deploy:** paste `Code.gs`, Save, run `seedGyms()` once, Deploy → Manage deployments → pencil → New version → Deploy, then push.
 
-## Bodyweight, per gym (built 2026-12-12 on branch `bodyweight`, Macros.gs `2026-12-12a`, not merged, not live)
+## Bodyweight, per gym (built 2026-12-12 on branch `bodyweight`, Macros.gs `2026-12-12a`, merged into `main` 2026-12-12, not pushed, Macros.gs not pasted yet)
 
 An optional weigh-in with a workout, kept per gym because each gym's scale reads a little differently (same idea as machines above). **kg only, no unit setting** (the app has none).
 
