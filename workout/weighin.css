@@ -1,0 +1,200 @@
+/* Bodyweight (workout/weighin.js): the optional weigh-in on the review screen, and a reading's row with Edit and Delete in History and Progress. Tokens are from card/ds.css. */
+
+.bw-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  padding: var(--s3) 0;
+  border-top: 1px solid var(--border);
+}
+
+.bw-row__text {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.bw-row__text b {
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.bw-row__text small,
+.bw-row__where {
+  font-size: 15px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.bw-row__actions {
+  display: flex;
+  gap: var(--s2);
+}
+
+.bw-row__edit,
+.bw-field {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.bw-row__edit,
+.bw-row__ask,
+.bw-row__where,
+.bw-row__msg {
+  flex: 1 1 100%;
+  margin: 0;
+}
+
+.bw-row__ask {
+  font-size: 16px;
+}
+
+.bw-btn {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 var(--s3);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-body);
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.bw-btn--primary {
+  background: var(--red);
+  border-color: var(--red);
+  color: var(--on-red);
+}
+
+.bw-btn--danger {
+  color: var(--danger);
+}
+
+.bw-input {
+  width: 120px;
+  min-height: 48px;
+  padding: 0 var(--s3);
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-body);
+  font-size: 18px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.bw-input:focus {
+  outline: 2px solid var(--red);
+  outline-offset: 2px;
+}
+
+.bw-unit {
+  font-size: 16px;
+  color: var(--text-2);
+}
+
+.bw-row__msg,
+.bw-msg {
+  font-size: 15px;
+  color: var(--text-2);
+}
+
+.bw-row__msg--error,
+.bw-msg--error {
+  color: var(--danger);
+}
+
+.bw-msg {
+  margin: var(--s2) 0 var(--s3);
+}
+
+/* the review screen's own field */
+.bw-hint {
+  margin: var(--s2) 0 0;
+  font-size: 15px;
+  color: var(--text-2);
+}
+
+/* the History block */
+.bw-day {
+  margin: 0 0 var(--s4);
+}
+
+.bw-day h3 {
+  margin: 0 0 var(--s1);
+  font-size: 16px;
+  font-weight: 700;
+}
+
+/* the Progress panel */
+.bw-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  margin: var(--s3) 0;
+}
+
+.bw-chip {
+  min-height: 44px;
+  padding: 0 var(--s3);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  font-family: var(--font-body);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.bw-chip.is-on {
+  background: var(--red);
+  border-color: var(--red);
+  color: var(--on-red);
+}
+
+.bw-legend {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  margin: var(--s3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bw-legend li {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  font-size: 15px;
+}
+
+.bw-legend svg {
+  flex: none;
+  width: 28px;
+  height: 10px;
+}
+
+.bw-legend small {
+  margin-left: auto;
+  font-size: 15px;
+  color: var(--text-2);
+  text-align: right;
+}
+
+.bw-note {
+  margin: var(--s3) 0 0;
+  font-size: 15px;
+  color: var(--text-2);
+}
+
+.bw-list {
+  margin-top: var(--s3);
+}

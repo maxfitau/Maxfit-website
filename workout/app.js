@@ -3343,6 +3343,9 @@ function showReview_(ctx, unfinished) {
   notesWrap.append(notesLabel, notesInput);
   wrap.appendChild(notesWrap);
 
+  const weighIn = buildWeighInSection_(ctx);
+  if (weighIn) wrap.appendChild(weighIn);
+
   const warning = document.createElement("p");
   warning.className = "workout__review-warning";
   warning.hidden = !ctx.alreadyLoggedCount;
@@ -3386,6 +3389,88 @@ function showReview_(ctx, unfinished) {
   els.review.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
+/**
+ * The optional weigh-in on the review screen (workout/weighin.js). Small, never
+ * required, and never in the way of Save & Close. It is tied to the gym this
+ * workout was at, because each gym's scale reads a little differently. Only for
+ * someone with the Fuel link on this phone (the readings are kept privately
+ * there), and never in coach mode.
+ */
+function buildWeighInSection_(ctx) {
+  ctx.weighIn = null;
+  if (coachMode || !BodyWeight.available()) return null;
+  const date = ctx.dateStr;
+  const gym = ctx.gym || "";
+
+  const wrap = document.createElement("div");
+  wrap.className = "workout__review-section";
+  const label = document.createElement("label");
+  label.className = "workout__review-section-label";
+  label.textContent = "Bodyweight (optional)";
+  label.htmlFor = "weighInInput";
+  const field = document.createElement("div");
+  field.className = "bw-field";
+  const input = document.createElement("input");
+  input.id = "weighInInput";
+  input.className = "bw-input";
+  input.type = "text";
+  input.inputMode = "decimal";
+  input.autocomplete = "off";
+  const unit = document.createElement("span");
+  unit.className = "bw-unit";
+  unit.textContent = "kg";
+  field.append(input, unit);
+  const hint = document.createElement("p");
+  hint.className = "bw-hint";
+  const msg = document.createElement("p");
+  msg.className = "bw-msg";
+  msg.setAttribute("role", "alert");
+  msg.hidden = true;
+  wrap.append(label, field, hint, msg);
+
+  const where = gym || "this scale";
+  const paintHint = () => {
+    const existing = BodyWeight.onDay(date, gym);
+    const last = BodyWeight.lastAt(gym, date);
+    input.placeholder = last ? BodyWeight.fmt(last.kg) : "e.g. 82.4";
+    if (existing && !input.dataset.touched) input.value = BodyWeight.fmt(existing.kg);
+    hint.textContent = existing
+      ? `Already logged for ${where} on this day. Change it here, or edit or delete it in Session history.`
+      : last
+      ? `Last at ${where}: ${BodyWeight.fmt(last.kg)} kg, ${BodyWeight.dayText(last.date)}.`
+      : gym
+      ? `Your first reading at ${gym}.`
+      : "Leave it blank to skip.";
+  };
+  paintHint();
+  BodyWeight.load().then(paintHint); // the last reading may arrive a moment later
+
+  input.addEventListener("input", () => {
+    input.dataset.touched = "1";
+    const res = BodyWeight.check(input.value, gym, date);
+    msg.hidden = !(res.error || res.warning);
+    msg.textContent = res.error || res.warning;
+    msg.classList.toggle("bw-msg--error", Boolean(res.error));
+  });
+
+  ctx.weighIn = { input, gym, date };
+  return wrap;
+}
+
+/** Saves what was typed in the weigh-in box, if anything. Never throws; says what happened in a sentence for the done screen. */
+async function saveWeighIn_(ctx) {
+  const w = ctx.weighIn;
+  if (!w || !w.input.value.trim()) return "";
+  const res = BodyWeight.check(w.input.value, w.gym, w.date);
+  if (res.error || res.kg == null) return `Bodyweight not saved. ${res.error}`;
+  try {
+    const out = await BodyWeight.save({ kg: res.kg, date: w.date, gym: w.gym });
+    return out.pending ? `Bodyweight ${res.kg} kg will save when you have signal.` : `Bodyweight ${res.kg} kg saved${w.gym ? ` for ${w.gym}` : ""}.`;
+  } catch (err) {
+    return "Bodyweight couldn't be saved.";
+  }
+}
+
 async function doSaveAndClose_(ctx, btn, warning, unfinished) {
   const previous = readDraft(ctx.draftKey);
   const draft = ctx.persist();
@@ -3408,6 +3493,9 @@ async function doSaveAndClose_(ctx, btn, warning, unfinished) {
     // draft above is already marked sent, but this screen isn't theirs anymore.
     if (ctx.dead) return;
 
+    // The optional weigh-in goes after the workout is safely saved, and its trouble never touches the workout.
+    const weighNote = await saveWeighIn_(ctx);
+
     warning.hidden = true; // it's this phone's own log now
     const unfinishedNote = unfinished
       ? ` (${unfinished} set${unfinished === 1 ? "" : "s"} had no weight or reps, so ${unfinished === 1 ? "it wasn't" : "they weren't"} logged.)`
@@ -3425,6 +3513,7 @@ async function doSaveAndClose_(ctx, btn, warning, unfinished) {
     } else {
       els.doneText.textContent = `Logged for ${friendlyDate(ctx.dateStr)}. Head back to your card.${unfinishedNote}`;
     }
+    if (weighNote) els.doneText.textContent += ` ${weighNote}`;
     els.review.hidden = true;
     els.list.hidden = true;
     els.done.hidden = false;
@@ -4904,6 +4993,7 @@ async function init() {
   let exerciseNameOptions;
 
   try {
+    BodyWeight.load(); // for the "last at this gym" hint on the review screen; never waited for, never fails
     const [workout, sets, exerciseDefaults] = await Promise.all([
       fetchWorkoutExercises(),
       fetchLoggedSets(clientSlug),

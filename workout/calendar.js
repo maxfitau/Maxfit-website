@@ -239,10 +239,26 @@ function commitDayChange_() {
   saveDay_();
 }
 
+/** That day's weigh-ins (workout/weighin.js), one row per gym's scale, each with Edit and Delete. Nothing when there are none. */
+function appendWeighIns_() {
+  if (!BodyWeight.available()) return;
+  const date = backendDateStr(dayState.year, dayState.month, dayState.day);
+  const readings = BodyWeight.readings().filter((r) => r.date === date);
+  if (!readings.length) return;
+  const box = document.createElement("div");
+  box.className = "bw-day";
+  const title = document.createElement("h3");
+  title.textContent = "Bodyweight";
+  box.appendChild(title);
+  readings.forEach((r) => box.appendChild(BodyWeight.rowEl(r, { showDate: false, onChange: renderDay_ })));
+  els.detailBody.appendChild(box);
+}
+
 function renderDay_() {
   const { year, month, day, workouts } = dayState;
   els.detailDate.textContent = `${MONTH_NAMES[month].slice(0, 3)} ${day}, ${year}`;
   els.detailBody.innerHTML = "";
+  appendWeighIns_();
 
   const workoutNames = Object.keys(workouts);
   if (!workoutNames.length) {
@@ -549,6 +565,10 @@ async function init() {
 
   els.backLink.href = `./?id=${encodeURIComponent(memberId)}`;
   els.progressLink.href = `progress.html?id=${encodeURIComponent(memberId)}`;
+
+  BodyWeight.load().then(() => {
+    if (dayState && !els.detail.hidden) renderDay_(); // the day was opened before the weigh-ins arrived
+  });
 
   try {
     await reloadHistory_();

@@ -84,7 +84,7 @@
  * or change rows carrying their own id.
  */
 
-const MACROS_VERSION = "2026-12-09a";
+const MACROS_VERSION = "2026-12-12a";
 const TIMEZONE = "Australia/Sydney";
 const MAIN_SESSIONS_GID = 1169726169; // "Sessions Remaining" in the CRM sheet
 const CARD_URL = "https://maxfit.now/card/";
@@ -196,8 +196,9 @@ const TABS = {
   },
   weights: {
     name: "Weights",
-    headers: ["id", "slug", "date", "kg", "by", "created_at"],
-    text: ["id", "slug", "date"],
+    // gym (2026-12-12): which gym's scale (or "Home") the reading was on, blank = not saved (every older row).
+    headers: ["id", "slug", "date", "kg", "by", "created_at", "gym"],
+    text: ["id", "slug", "date", "gym"],
   },
   targetHistory: {
     name: "Target History",
@@ -285,6 +286,7 @@ const MEMBER_ACTIONS = {
   deleteMeal: actionDeleteMeal_,
   progress: actionProgress_,
   logWeight: actionLogWeight_,
+  weighIns: actionWeighIns_,
   mealPlan: actionMealPlan_,
   mealIdeas: actionMealIdeas_,
   savePlanner: actionSavePlanner_,
@@ -3397,12 +3399,45 @@ function dayTotalsFor_(slug, fromDate, logRows) {
   return out;
 }
 
-/** A member's weigh-ins, oldest first. */
+/**
+ * A member's weigh-ins, oldest first, ONE per day: when two scales read on the
+ * same day their average counts, so the trend and the goal (which want one
+ * number a day) count gym readings too.
+ */
 function weightsFor_(slug, rows) {
+  const byDate = {};
+  (rows || readRows_("weights"))
+    .filter((w) => String(w.slug) === slug && Number(w.kg) > 0)
+    .forEach((w) => (byDate[String(w.date)] = byDate[String(w.date)] || []).push(w));
+  return Object.keys(byDate)
+    .sort()
+    .map((date) => {
+      const list = byDate[date];
+      const kg = list.length === 1 ? Number(list[0].kg) : Math.round((list.reduce((sum, w) => sum + Number(w.kg), 0) / list.length) * 10) / 10;
+      return { date: date, kg: kg, by: String(list[list.length - 1].by || "") };
+    });
+}
+
+/** "Anytime Leichhardt" and "anytime-leichhardt" are the same gym. Same rule as gymKey_ in Code.gs and gymKey in card/sheet.js. */
+function gymKey_(name) {
+  return String(name || "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+function cleanGym_(value) {
+  return String(value == null ? "" : value).replace(/\s+/g, " ").trim().slice(0, 40);
+}
+
+/** Every reading with the scale it was on (gym "" = not saved), oldest first. */
+function weighInsFor_(slug, rows) {
   return (rows || readRows_("weights"))
     .filter((w) => String(w.slug) === slug && Number(w.kg) > 0)
-    .map((w) => ({ date: String(w.date), kg: Number(w.kg), by: String(w.by || "") }))
-    .sort((a, b) => (a.date < b.date ? -1 : 1));
+    .map((w) => ({ date: String(w.date), kg: Number(w.kg), by: String(w.by || ""), gym: String(w.gym || "") }))
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+}
+
+/** What the weigh-in screens get back: nothing at all for someone who has switched weight off. */
+function weighInsReply_(member) {
+  return member.hide_weight === "Y" ? [] : weighInsFor_(String(member.slug));
 }
 
 /** Latest 7-day-average weight and how it moved over the past week, or null. */
@@ -3511,6 +3546,7 @@ function actionProgress_(payload, member) {
       today: today,
       hideWeight: hideWeight,
       weights: hideWeight ? [] : weightsFor_(slug),
+      weighIns: hideWeight ? [] : weighInsFor_(slug),
       bodyScans: bodyScansFor_(slug),
       history: history,
       days: days,
@@ -3537,30 +3573,44 @@ function cleanWeightInput_(payload) {
   return { kg: kg, date: date };
 }
 
-/** One weigh-in per member per day: a second one that day replaces the first. */
-function upsertWeight_(slug, date, kg, by) {
+/** One weigh-in per member per day per scale (gym): a second one on the same scale that day replaces the first. */
+function upsertWeight_(slug, date, kg, by, gym) {
+  const key = gymKey_(gym);
+  const name = cleanGym_(gym);
   withLock_(() => {
-    const existing = readRows_("weights").find((w) => String(w.slug) === slug && String(w.date) === date);
-    if (existing) updateRow_("weights", existing._row, { kg: kg, by: by, created_at: nowStamp_() });
-    else appendRow_("weights", { id: Utilities.getUuid(), slug: slug, date: date, kg: kg, by: by, created_at: nowStamp_() });
+    const existing = readRows_("weights").find((w) => String(w.slug) === slug && String(w.date) === date && gymKey_(w.gym) === key);
+    if (existing) updateRow_("weights", existing._row, { kg: kg, by: by, gym: name, created_at: nowStamp_() });
+    else appendRow_("weights", { id: Utilities.getUuid(), slug: slug, date: date, kg: kg, by: by, gym: name, created_at: nowStamp_() });
   });
 }
 
+/** Fuel's own box sends no gym; the workout screen sends the gym it was logged at. */
 function actionLogWeight_(payload, member) {
   const slug = String(member.slug);
   const w = cleanWeightInput_(payload);
-  upsertWeight_(slug, w.date, w.kg, "client");
-  return { weights: weightsFor_(slug), weightTrend: weightTrend_(slug) };
+  upsertWeight_(slug, w.date, w.kg, "client", payload.gym);
+  return { weights: weightsFor_(slug), weightTrend: weightTrend_(slug), weighIns: weighInsReply_(member) };
+}
+
+/** Every weigh-in with its gym, for the workout screens. */
+function actionWeighIns_(payload, member) {
+  return { hideWeight: member.hide_weight === "Y", weighIns: weighInsReply_(member) };
 }
 
 function actionDeleteWeight_(payload, member) {
   const slug = String(member.slug);
   const date = String(payload.date || "");
+  // With a gym: just that scale's reading. Without one (the old call): every reading that day.
+  const oneScale = Object.prototype.hasOwnProperty.call(payload, "gym");
+  const key = gymKey_(payload.gym);
   withLock_(() => {
-    const row = readRows_("weights").find((w) => String(w.slug) === slug && String(w.date) === date);
-    if (row) tab_("weights").deleteRow(row._row);
+    readRows_("weights")
+      .filter((w) => String(w.slug) === slug && String(w.date) === date && (!oneScale || gymKey_(w.gym) === key))
+      .map((w) => w._row)
+      .sort((a, b) => b - a)
+      .forEach((row) => tab_("weights").deleteRow(row));
   });
-  return { weights: weightsFor_(slug), weightTrend: weightTrend_(slug) };
+  return { weights: weightsFor_(slug), weightTrend: weightTrend_(slug), weighIns: weighInsReply_(member) };
 }
 
 // --- coach actions ----------------------------------------------------------------------

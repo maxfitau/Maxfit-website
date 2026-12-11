@@ -613,23 +613,132 @@ function renderRange_() {
 
 let fuel_ = null; // the "progress" reply
 
+let weightSince_ = new Date(0);
+let weightGym_ = "all"; // "all", or one gym's key (gymKey)
+
+/**
+ * Bodyweight, one scale at a time (workout/weighin.js). Each gym's scale reads a
+ * little differently, so readings are never blended into one line: "All gyms"
+ * draws one line per gym, styled like the strength chart, and a gym's own view
+ * compares like with like. Needs the Fuel link on this phone (readings are kept
+ * privately there); without it nothing is shown or invented.
+ */
 function renderWeight_(since) {
+  weightSince_ = since;
+  if (!BodyWeight.linked()) {
+    $id("weightPanel").hidden = true;
+    return;
+  }
+  paintWeight_();
+  BodyWeight.load().then(paintWeight_);
+}
+
+function paintWeight_() {
   const panel = $id("weightPanel");
-  const all = fuel_ && !fuel_.hideWeight ? fuel_.weights || [] : [];
-  const points = all
-    .map((w) => ({ date: dateKeyToDate_(normalizeDateKey(w.date)), kg: Number(w.kg) }))
-    .filter((w) => w.kg > 0 && w.date >= since)
-    .sort((a, b) => a.date - b.date);
-  panel.hidden = !points.length;
-  if (!points.length) return;
-  const first = points[0];
-  const last = points[points.length - 1];
-  const change = Math.round((last.kg - first.kg) * 10) / 10;
-  const line = points.length < 2 || change === 0 ? `Last weighed ${shortDay(last.date)}` : `${change > 0 ? "+" : "−"}${formatNum(Math.abs(change))} kg since ${shortDay(first.date)}`;
-  panel.innerHTML = `<h2>Bodyweight</h2>
-    <p class="progress__big num">${last.kg.toFixed(1)} <small>kg</small></p>
-    <p class="progress__readout">${line}</p>
-    ${points.length > 1 ? `<div class="progress__chart-wrap">${buildChartSvg_([{ points: points.map((p) => ({ dateKey: normalizeDateKey(isoDay(p.date)), value: p.kg })), ...GYM_LINE_STYLES[0] }]).replace("Strength trend over time", "Bodyweight over time")}</div>` : ""}`;
+  if (!BodyWeight.available()) {
+    panel.hidden = true;
+    return;
+  }
+  const everything = BodyWeight.readings().filter((r) => r.kg > 0);
+  const inRange = everything.filter((r) => dateKeyToDate_(normalizeDateKey(r.date)) >= weightSince_);
+  panel.hidden = !inRange.length;
+  if (!inRange.length) return;
+
+  // Gyms, most recently weighed first; a gym keeps its line style whichever range or view is on.
+  const gyms = [];
+  everything.slice().reverse().forEach((r) => {
+    if (!gyms.some((g) => gymKey(g) === gymKey(r.gym))) gyms.push(r.gym);
+  });
+  const styleOf = (gym) => GYM_LINE_STYLES[gyms.findIndex((g) => gymKey(g) === gymKey(gym)) % GYM_LINE_STYLES.length];
+  const inView = inRange.filter((r) => weightGym_ === "all" || gymKey(r.gym) === weightGym_);
+  if (!inView.length) {
+    weightGym_ = "all";
+    paintWeight_();
+    return;
+  }
+  const shownGyms = gyms.filter((g) => inView.some((r) => gymKey(r.gym) === gymKey(g)));
+
+  panel.replaceChildren();
+  const h = document.createElement("h2");
+  h.textContent = "Bodyweight";
+  panel.appendChild(h);
+
+  if (gyms.length > 1) {
+    const chips = document.createElement("div");
+    chips.className = "bw-chips";
+    const chip = (text, key) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "bw-chip" + (weightGym_ === key ? " is-on" : "");
+      b.textContent = text;
+      b.setAttribute("aria-pressed", String(weightGym_ === key));
+      b.addEventListener("click", () => {
+        weightGym_ = key;
+        paintWeight_();
+      });
+      return b;
+    };
+    chips.appendChild(chip("All gyms", "all"));
+    gyms.forEach((g) => chips.appendChild(chip(BodyWeight.label(g), gymKey(g))));
+    panel.appendChild(chips);
+  }
+
+  // The latest reading in this view, and which scale it was on.
+  const latest = inView[inView.length - 1];
+  const sameScale = inView.filter((r) => gymKey(r.gym) === gymKey(latest.gym));
+  const first = sameScale[0];
+  const change = Math.round((latest.kg - first.kg) * 10) / 10;
+  const big = document.createElement("p");
+  big.className = "progress__big num";
+  big.innerHTML = `${latest.kg.toFixed(1)} <small>kg</small>`;
+  const readout = document.createElement("p");
+  readout.className = "progress__readout";
+  const bits = [`${gyms.length > 1 ? "Latest, at " + BodyWeight.label(latest.gym) + ", " : "Last weighed "}${BodyWeight.dayText(latest.date)}`];
+  if (sameScale.length > 1 && change !== 0) bits.push(`${change > 0 ? "+" : "−"}${formatNum(Math.abs(change))} kg on this scale since ${BodyWeight.dayText(first.date)}`);
+  readout.textContent = bits.join(" · ");
+  panel.append(big, readout);
+
+  if (inView.length > 1) {
+    const wrap = document.createElement("div");
+    wrap.className = "progress__chart-wrap";
+    const series = shownGyms.map((g) => ({
+      points: inView.filter((r) => gymKey(r.gym) === gymKey(g)).map((r) => ({ dateKey: normalizeDateKey(r.date), value: r.kg })),
+      ...styleOf(g),
+    }));
+    wrap.innerHTML = buildChartSvg_(series).replace("Strength trend over time", "Bodyweight over time");
+    panel.appendChild(wrap);
+  }
+
+  if (shownGyms.length > 1) {
+    const legend = document.createElement("ul");
+    legend.className = "bw-legend";
+    shownGyms.forEach((g) => {
+      const mine = inView.filter((r) => gymKey(r.gym) === gymKey(g));
+      const last = mine[mine.length - 1];
+      const st = styleOf(g);
+      const li = document.createElement("li");
+      li.innerHTML = `<svg viewBox="0 0 28 10" aria-hidden="true"><line x1="1" y1="5" x2="27" y2="5" stroke="${st.color}" stroke-width="3" stroke-linecap="round"${st.dash ? ` stroke-dasharray="${st.dash}"` : ""} /></svg>`;
+      const name = document.createElement("span");
+      name.textContent = BodyWeight.label(g);
+      const small = document.createElement("small");
+      small.textContent = `${BodyWeight.fmt(last.kg)} kg · ${mine.length} reading${mine.length === 1 ? "" : "s"}`;
+      li.append(name, small);
+      legend.appendChild(li);
+    });
+    panel.appendChild(legend);
+    const note = document.createElement("p");
+    note.className = "bw-note";
+    note.textContent = "Each line is one gym's scale. Scales read a little differently, so compare readings on the same line.";
+    panel.appendChild(note);
+  }
+
+  const list = document.createElement("div");
+  list.className = "bw-list";
+  inView
+    .slice()
+    .reverse()
+    .forEach((r) => list.appendChild(BodyWeight.rowEl(r, { onChange: paintWeight_ })));
+  panel.appendChild(list);
 }
 
 function renderNutrition_() {
