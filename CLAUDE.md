@@ -8,7 +8,7 @@ Max French runs MaxFit, a personal-training business in Inner West Sydney with *
 - **Ask Max first** before touching the marketing site: `index.html`, `styles.css`, `script.js` (and the other root-level pages: `join.*`, `checkin.*`).
 - Don't touch `workout/` or `grocery/` unless Max asks.
 
-## MaxFit 2.0 redesign (built 2026-12-10 on branch `maxfit-2`, Code.gs `2026-12-10b`, not merged, not live)
+## MaxFit 2.0 redesign (built 2026-12-10 on branch `maxfit-2`, Code.gs `2026-12-10b`, merged into `main` 2026-12-11, not pushed)
 
 Max's brief: a complete UI overhaul from two reference mockups ("Performance × Precision"). **Where this section disagrees with older ones about looks, this one wins.** Data, saving, permissions and Fuel's scope-of-practice rules are unchanged.
 
@@ -22,7 +22,7 @@ Max's brief: a complete UI overhaul from two reference mockups ("Performance × 
 - **Coach overview (`card/coach-home.html`):** needs attention (asked to train, no sessions left, 30 days), upcoming sessions, clients, recent training. New read-only PIN action **`coachUpcoming`** (next 14 days from Bookings). Without the new Code.gs that one panel says so and the rest works.
 - **Not built:** exercise substitutions (no data for it), notifications (the mockup's bell; there's nothing to notify), photo illustrations of exercises (the muscle figure is used).
 - **Tested** (headless Chrome, Google blocked, demo member and stubbed sheets): 28 backend + 83 gym + 56 new-behaviour checks, 10 coach-page checks, `macros-core` 157/157, `muscle-map` 609/609, and a contrast / 14px / 44px / sideways-scroll audit at 360px in both themes (only the thin chart columns are under 44px wide). Unthemed pages pixel-compared. **Not tested:** a real phone, the real sheets.
-- **Deploy:** merge `maxfit-2` into `main`, paste `Code.gs`, Save, run `seedGyms()` if it hasn't been, Deploy → Manage deployments → pencil → New version → Deploy, push. Cache tags `20261210c` (`workout/progress.js` and `card/fuel.css`: `20261211a`). Before/after screenshots: `../MaxFit 2.0 screenshots/`.
+- **Deploy:** paste `Code.gs`, Save, run `seedGyms()` if it hasn't been, Deploy → Manage deployments → pencil → New version → Deploy; do the same in the MaxFit Macros project with `apps-script/macros/Macros.gs` (the 2026-12-09 full-access change below); then push `main`. Cache tags `20261210c` (`workout/progress.js` and `card/fuel.css`: `20261211a`; `card/macros.js`: `20261211b`). Before/after screenshots: `../MaxFit 2.0 screenshots/`.
 
 ## Gym-based tracking (built 2026-12-10, Code.gs `2026-12-10a`, not live until Max deploys)
 
