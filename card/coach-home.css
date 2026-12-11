@@ -1,0 +1,158 @@
+/* ==========================================================================
+   Coach overview (card/coach-home.html). Tokens are in card/ds.css.
+   ========================================================================== */
+
+html[data-theme] #coachHome {
+  gap: var(--s3);
+}
+
+.chome__head h1 {
+  margin: 0;
+  font-size: 30px;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+.chome__date {
+  margin: 0 0 var(--s1);
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-2);
+}
+
+.chome__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+}
+
+.chome__body[hidden] {
+  display: none;
+}
+
+.chome__actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--s2);
+}
+
+.chome__actions a {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  min-height: 56px;
+  padding: 0 var(--s3);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.chome__actions span {
+  display: flex;
+  color: var(--red-text);
+}
+
+.chome__grid {
+  display: grid;
+  gap: var(--s3);
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+}
+
+.chome__panel h2 {
+  margin: 0 0 var(--s1);
+  font-size: 19px;
+  font-weight: 800;
+}
+
+.chome__panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.chome__panel-head a,
+.chome__more {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--text-2);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.chome__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.chome__list li + li {
+  border-top: 1px solid var(--border);
+}
+
+.chome__row {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  min-height: 60px;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.chome__row > .icon {
+  color: var(--text-2);
+}
+
+.chome__icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  background: var(--surface-2);
+  border-radius: 10px;
+  color: var(--red-text);
+}
+
+.chome__text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.chome__text b {
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+
+.chome__text small {
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+.chome__side {
+  font-size: 14px;
+  color: var(--text-2);
+  text-align: right;
+}
+
+.chome__quiet {
+  padding: var(--s3) 0;
+  color: var(--text-2);
+  font-size: 15px;
+}
+
+@media (min-width: 1024px) {
+  .chome__actions {
+    grid-template-columns: repeat(4, 1fr);
+  }
+  .chome__grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}

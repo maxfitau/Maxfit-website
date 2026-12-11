@@ -1056,7 +1056,7 @@ select.fuel-input {
   width: 140px;
   height: 4px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(var(--ink), 0.1);
   overflow: hidden;
 }
 
@@ -1140,7 +1140,7 @@ select.fuel-input {
   font: inherit;
   color: var(--on-red);
   background: transparent;
-  border: 1px solid rgba(255, 255, 255, 0.6);
+  border: 1px solid rgba(var(--ink), 0.6);
   border-radius: 8px;
   padding: 4px 10px;
   cursor: pointer;
@@ -1656,7 +1656,7 @@ a.fuel-btn {
   align-items: flex-end;
   justify-content: center;
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.03);
+  background: rgba(var(--ink), 0.03);
 }
 
 .fuel-wk__bar {
@@ -1671,8 +1671,8 @@ a.fuel-btn {
 }
 
 .fuel-wk__col.is-picked .fuel-wk__track {
-  background: rgba(255, 255, 255, 0.09);
-  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.35);
+  background: rgba(var(--ink), 0.09);
+  box-shadow: inset 0 0 0 2px rgba(var(--ink), 0.35);
 }
 
 .fuel-wk__day {
@@ -1699,7 +1699,7 @@ a.fuel-btn {
   left: 0;
   right: 0;
   height: 0;
-  border-top: 2px dashed rgba(255, 255, 255, 0.75);
+  border-top: 2px dashed rgba(var(--ink), 0.75);
   pointer-events: none;
   z-index: 1;
 }
@@ -1902,7 +1902,7 @@ a.fuel-btn {
   color: var(--gold-ink);
   background: var(--gold-metal);
   border-color: transparent;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  box-shadow: inset 0 1px 0 rgba(var(--ink), 0.45);
 }
 
 .fuel-tier--platinum {
@@ -1979,7 +1979,7 @@ a.fuel-btn {
   content: "";
   position: absolute;
   inset: 0;
-  background: linear-gradient(105deg, transparent 35%, rgba(255, 255, 255, 0.8) 50%, transparent 65%);
+  background: linear-gradient(105deg, transparent 35%, rgba(var(--ink), 0.8) 50%, transparent 65%);
   transform: translateX(-130%);
   animation: fuel-shine 4.5s ease-in-out 1s infinite;
   pointer-events: none;
@@ -2085,7 +2085,7 @@ a.fuel-btn {
 .fuel-plan-card--diamond {
   border: 1.5px solid transparent;
   background:
-    conic-gradient(from 210deg at 88% 0%, rgba(255, 255, 255, 0.1), transparent 12%, rgba(170, 210, 255, 0.08) 22%, transparent 34%, rgba(255, 190, 235, 0.06) 46%, transparent 58%) padding-box,
+    conic-gradient(from 210deg at 88% 0%, rgba(var(--ink), 0.1), transparent 12%, rgba(170, 210, 255, 0.08) 22%, transparent 34%, rgba(255, 190, 235, 0.06) 46%, transparent 58%) padding-box,
     radial-gradient(120% 90% at 100% 0%, rgba(225, 240, 255, 0.14), transparent 60%) padding-box,
     linear-gradient(var(--bg), var(--bg)) padding-box,
     conic-gradient(from var(--fuel-spin), var(--diamond-spectrum)) border-box;
@@ -2461,74 +2461,6 @@ body.is-fuel #panelFuel > .fuel-loading {
 }
 
 /* ---- MacroHeader ---- */
-.fx-head {
-  /* inside the shared glass card, so it is a rounded panel with the card's own corner size */
-  margin: 0 12px;
-  padding: 20px 14px 22px;
-  background: var(--surface);
-  border-radius: var(--radius-glass-lg, 18px);
-  border: 1px solid var(--line);
-}
-
-.fx-head__top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.fx-day {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin-left: -10px;
-}
-
-.fx-day__btn {
-  width: 48px;
-  height: 48px;
-  display: grid;
-  place-items: center;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--text-2);
-  cursor: pointer;
-}
-
-.fx-day__btn svg {
-  width: 20px;
-  height: 20px;
-}
-
-.fx-day__btn:disabled {
-  opacity: 0.3;
-}
-
-.fx-day__text {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  min-width: 92px;
-}
-
-.fx-day__name {
-  margin: 0;
-  font-family: var(--font-head);
-  font-weight: 800;
-  font-size: 28px;
-  line-height: 1;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
-  color: var(--text);
-}
-
-.fx-day__date {
-  margin-top: 4px;
-  font-size: 14px;
-  color: var(--muted);
-}
 
 .fx-tier {
   width: 44px;
@@ -2539,7 +2471,7 @@ body.is-fuel #panelFuel > .fuel-loading {
   padding: 0;
   border-radius: 50%;
   background: var(--surface-2);
-  border: 1px solid rgba(255, 255, 255, 0.35);
+  border: 1px solid rgba(var(--ink), 0.35);
   color: var(--diamond);
   cursor: pointer;
 }
@@ -2563,432 +2495,20 @@ body.is-fuel #panelFuel > .fuel-loading {
   border-color: transparent;
 }
 
-.fx-rings-row {
-  display: flex;
-  align-items: center;
-  gap: 22px;
-  margin-top: 18px;
-}
-
-.fx-rings {
-  position: relative;
-  flex-shrink: 0;
-  width: clamp(150px, 44vw, 168px);
-  aspect-ratio: 1;
-}
-
-.fx-rings__svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-
-.fx-ring {
-  fill: none;
-  stroke-width: 13;
-}
-
-.fx-ring--track {
-  stroke-opacity: 0.16;
-}
-
-.fx-ring--bar {
-  stroke-linecap: round;
-  transition: stroke-dashoffset 600ms ease-out;
-}
-
-.fx-ring--p {
-  stroke: var(--protein);
-}
-
-.fx-ring--c {
-  stroke: var(--carbs);
-}
-
-.fx-ring--f {
-  stroke: var(--fat);
-}
-
-.fx-rings__centre {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  pointer-events: none;
-}
-
-.fx-rings__num {
-  font-family: var(--font-head);
-  font-weight: 800;
-  font-size: 30px;
-  line-height: 1;
-  color: var(--text);
-}
-
-.fx-rings__num--long {
-  font-size: 26px;
-}
-
-.fx-rings__unit {
-  margin-top: 3px;
-  max-width: 76px;
-  font-family: var(--font-head);
-  font-weight: 700;
-  font-size: 14px;
-  line-height: 1.1;
-  letter-spacing: 0;
-  text-transform: none;
-  color: var(--text-2);
-}
-
-.fx-legend {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  min-width: 0;
-}
-
-.fx-legend__label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-family: var(--font-head);
-  font-weight: 700;
-  font-size: 14px;
-  letter-spacing: 0;
-  text-transform: none;
-  color: var(--muted);
-}
-
-.fx-legend__nums {
-  display: block;
-  font-size: 16px;
-  color: var(--muted);
-  white-space: nowrap;
-}
-
-.fx-legend__nums b {
-  font-family: var(--font-head);
-  font-weight: 700;
-  font-size: 26px;
-  line-height: 1.1;
-}
-
-.fx-legend__item--p b {
-  color: var(--protein-text);
-}
-
-.fx-legend__item--c b {
-  color: var(--carbs);
-}
-
-.fx-legend__item--f b {
-  color: var(--fat);
-}
-
-.fx-over {
-  padding: 1px 6px;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.1);
-  font-family: var(--font-body);
-  font-weight: 600;
-  font-size: 14px;
-  letter-spacing: 0;
-  text-transform: none;
-  color: var(--text);
-}
-
-.fx-kcal {
-  margin-top: 20px;
-}
-
-.fx-kcal__row {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  font-size: 16px;
-  color: var(--text-2);
-}
-
-.fx-kcal__row span:last-child {
-  color: var(--muted);
-}
-
-.fx-kcal__bar {
-  display: flex;
-  gap: 2px;
-  height: 8px;
-  margin-top: 8px;
-  border-radius: 4px;
-  background: var(--line);
-  overflow: hidden;
-}
-
-.fx-seg {
-  flex-shrink: 0;
-  height: 100%;
-  transition: width 600ms ease-out;
-}
-
-.fx-seg--p {
-  background: var(--protein);
-}
-
-.fx-seg--c {
-  background: var(--carbs);
-}
-
-.fx-seg--f {
-  background: var(--fat);
-}
-
-.fx-settargets {
-  width: 100%;
-  min-height: 48px;
-  margin-top: 18px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: transparent;
-  color: var(--text);
-  font-weight: 600;
-  font-size: 16px;
-  cursor: pointer;
-}
-
 /* ---- ActionsRow ---- */
-.fx-body {
-  padding: 0 20px;
-}
-
-.fx-actions {
-  display: flex;
-  gap: 10px;
-  margin-top: 22px;
-}
-
-.fx-scan {
-  flex: 1;
-  height: 60px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  border: 0;
-  border-radius: 18px;
-  background: var(--brand);
-  color: #fff;
-  cursor: pointer;
-}
-
-.fx-scan span {
-  font-family: var(--font-head);
-  font-weight: 800;
-  font-size: 20px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-}
-
-.fx-scan svg {
-  width: 22px;
-  height: 22px;
-}
-
-.fx-scan.is-out,
-.fx-scan:disabled {
-  opacity: 0.5;
-}
-
-.fx-scan:active {
-  filter: brightness(0.9);
-}
 
 /* Ask Fuel (2026-10-15): a labelled button in Diamond's icy blue, so it
    reads as the second main action, not a small icon beside Log Food. */
-.fx-ask {
-  height: 60px;
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 16px;
-  border-radius: 18px;
-  background: linear-gradient(140deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.08));
-  border: 1px solid rgba(255, 255, 255, 0.55);
-  box-shadow: 0 0 18px rgba(170, 200, 255, 0.18);
-  color: var(--diamond);
-  cursor: pointer;
-}
-
-.fx-ask span {
-  font-family: var(--font-head);
-  font-weight: 800;
-  font-size: 18px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-
-.fx-ask svg {
-  width: 24px;
-  height: 24px;
-  flex-shrink: 0;
-}
-
-.fx-ask:active {
-  filter: brightness(1.15);
-}
-
-.fx-ask:disabled {
-  opacity: 0.5;
-}
 
 @media (max-width: 370px) {
-  .fx-ask {
-    padding: 0 12px;
-  }
+  
 
-  .fx-ask span {
-    font-size: 16px;
-    letter-spacing: 0.05em;
-  }
+  
 
-  .fx-scan span {
-    font-size: 18px;
-    letter-spacing: 0.08em;
-  }
-}
-
-.fx-caption {
-  margin: 10px 0 0;
-  text-align: center;
-  font-size: 15px;
-  color: var(--muted);
+  
 }
 
 /* ---- MealList ---- */
-.fx-meals {
-  margin-top: 26px;
-}
-
-.fx-h2 {
-  margin: 0 0 2px;
-  font-family: var(--font-head);
-  font-weight: 800;
-  font-size: 22px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--text);
-}
-
-.fx-meal {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  width: 100%;
-  min-height: 72px;
-  padding: 14px 0;
-  border: 0;
-  background: none;
-  color: var(--text);
-  text-align: left;
-}
-
-.fx-meal + .fx-meal {
-  border-top: 1px solid var(--line);
-}
-
-button.fx-meal {
-  cursor: pointer;
-}
-
-.fx-meal__main {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
-
-.fx-meal__name {
-  font-size: 18px;
-  font-weight: 600;
-  color: var(--text);
-}
-
-.fx-meal__name--empty {
-  color: var(--text-2);
-}
-
-.fx-meal__time {
-  font-weight: 400;
-  color: var(--muted);
-}
-
-.fx-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.fx-chip {
-  padding: 3px 8px;
-  border-radius: 8px;
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.fx-chip--p {
-  color: var(--protein-text);
-  background: rgba(224, 0, 0, 0.18);
-}
-
-.fx-chip--c {
-  color: var(--carbs);
-  background: rgba(255, 255, 255, 0.12);
-}
-
-.fx-chip--f {
-  color: var(--fat);
-  background: rgba(153, 153, 153, 0.2);
-}
-
-.fx-meal__kcal {
-  flex-shrink: 0;
-  font-family: var(--font-head);
-  font-weight: 700;
-  font-size: 22px;
-  color: var(--text);
-}
-
-.fx-meal__kcal small {
-  margin-left: 3px;
-  font-family: var(--font-body);
-  font-weight: 500;
-  font-size: 14px;
-  color: var(--muted);
-}
-
-.fx-add {
-  width: 48px;
-  height: 48px;
-  flex-shrink: 0;
-  display: grid;
-  place-items: center;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: var(--surface);
-  color: var(--text);
-  cursor: pointer;
-}
-
-.fx-add svg {
-  width: 20px;
-  height: 20px;
-}
 
 /* ---- PlanAhead + More ---- */
 .fx-tiles {
@@ -3064,28 +2584,6 @@ button.fx-meal {
 }
 
 /* ---- Loading skeleton ---- */
-.fx-skel {
-  display: block;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.07);
-  animation: fx-pulse 1.4s ease-in-out infinite;
-}
-
-.fx-skel--name {
-  width: 38%;
-  height: 18px;
-}
-
-.fx-skel--btn {
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-}
-
-.fx-skel--text {
-  width: 46%;
-  height: 16px;
-}
 
 @keyframes fx-pulse {
   50% {
@@ -3094,14 +2592,9 @@ button.fx-meal {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .fx-ring--bar,
-  .fx-seg {
-    transition: none;
-  }
+  
 
-  .fx-skel {
-    animation: none;
-  }
+  
 }
 
 /* ---- Scope of practice (2026-10-29): Your targets, the first-open note,
@@ -3189,7 +2682,7 @@ button.fx-meal {
   top: 0;
   bottom: 0;
   border-radius: 4px;
-  background: rgba(255, 255, 255, 0.24);
+  background: rgba(var(--ink), 0.24);
 }
 
 .tg-range__dot {
@@ -3217,7 +2710,7 @@ button.fx-meal {
   margin: 0;
   padding: 12px 14px;
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(var(--ink), 0.05);
   font-size: 15px;
   line-height: 1.45;
   color: var(--grey);

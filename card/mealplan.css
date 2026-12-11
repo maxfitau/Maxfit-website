@@ -58,7 +58,7 @@
   height: 56px;
   border-radius: 50%;
   border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(var(--ink), 0.06);
   color: var(--white);
   font-size: 28px;
   cursor: pointer;
@@ -113,7 +113,7 @@
   gap: 6px;
   padding: 4px;
   border-radius: 14px;
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(var(--ink), 0.06);
 }
 
 .mp-seg button {
@@ -131,7 +131,7 @@
 }
 
 .mp-seg button.is-on {
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(var(--ink), 0.14);
   color: var(--white);
 }
 
@@ -357,7 +357,7 @@
   border-radius: 8px;
   border: 2px solid var(--grey);
   font-size: 18px;
-  color: #fff;
+  color: var(--white);
 }
 
 .mp-item.is-done .mp-box {
@@ -502,7 +502,7 @@
 .fr-spotted span {
   padding: 6px 10px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.07);
+  background: rgba(var(--ink), 0.07);
   font-size: 15px;
   color: var(--grey);
 }
@@ -538,7 +538,7 @@
 }
 
 .fr-need b {
-  color: #ffffff;
+  color: var(--white);
   font-weight: 600;
 }
 
@@ -627,7 +627,7 @@
   display: block;
   height: 100%;
   border-radius: 4px;
-  background: rgba(255, 255, 255, 0.75);
+  background: rgba(var(--ink), 0.75);
 }
 
 .pl-slots {
@@ -731,7 +731,7 @@
   gap: 6px;
   padding: 4px;
   border-radius: 14px;
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(var(--ink), 0.06);
 }
 
 .pl-tabs button {
@@ -749,7 +749,7 @@
 }
 
 .pl-tabs button.is-on {
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(var(--ink), 0.14);
   color: var(--white);
 }
 

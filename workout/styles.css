@@ -42,7 +42,7 @@ body {
 }
 
 .workout__back:active {
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(var(--ink), 0.08);
 }
 
 .workout__history-btn {
@@ -791,7 +791,7 @@ body {
 }
 
 .workout__simple-step:active {
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(var(--ink), 0.1);
 }
 
 .workout__set--simple .workout__weight-input,
@@ -1008,7 +1008,7 @@ a.workout__exercise-name-link {
 
 .workout__drop-remove:active {
   color: var(--white);
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(var(--ink), 0.08);
 }
 
 /* ---- the Dropset button ---- */
@@ -1037,7 +1037,7 @@ a.workout__exercise-name-link {
     linear-gradient(180deg, #221313, #160c0c);
   border: 1px solid rgba(224, 0, 0, 0.6);
   border-radius: 999px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 4px 14px rgba(224, 0, 0, 0.12);
+  box-shadow: inset 0 1px 0 rgba(var(--ink), 0.1), 0 4px 14px rgba(224, 0, 0, 0.12);
   cursor: pointer;
   overflow: visible;
   transition: transform 0.15s var(--ease, ease), box-shadow 0.2s var(--ease, ease);
@@ -1098,7 +1098,7 @@ a.workout__exercise-name-link {
 }
 
 .workout__dropset-btn.is-lit {
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 0 26px rgba(224, 0, 0, 0.45);
+  box-shadow: inset 0 1px 0 rgba(var(--ink), 0.12), 0 0 26px rgba(224, 0, 0, 0.45);
   animation: dropset-pulse 1.2s var(--ease, ease-out);
 }
 
@@ -2239,14 +2239,14 @@ a.workout__exercise-name-link {
   font-weight: 700;
   font-size: 14px;
   color: var(--grey-light);
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(var(--ink), 0.06);
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   transition: background 0.15s var(--ease, ease);
 }
 
 .workout__rest-btn:active {
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(var(--ink), 0.14);
 }
 
 .workout__rest-btn--close {
@@ -3122,7 +3122,7 @@ a.workout__exercise-name-link {
 }
 
 .workout__else-step:active {
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(var(--ink), 0.1);
 }
 
 .workout__else-step-value,
@@ -3343,7 +3343,7 @@ a.workout__exercise-name-link {
 /* ==========================================================================
    Train tab restyle (2026-11-24) — same look as the card's home screen
    (the .home__* block at the end of card/styles.css): no glass wrapper and no
-   ambient red wash, #1c1c1c panels with a thin border and 18px corners,
+   ambient red wash, var(--bg-card) panels with a thin border and 18px corners,
    big plain headings, 15px+ text and 48px+ taps. Visual only: every class
    the app code relies on is unchanged. Scoped to #workout, so progress.html
    and calendar.html (which share this file) look as they did.
@@ -3401,7 +3401,7 @@ main#workout.card::before {
 }
 
 #workout .workout__progress-bar {
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(var(--ink), 0.12);
 }
 
 #workout .workout__date-changed-note,
@@ -3647,7 +3647,7 @@ main#workout.card::before {
 }
 
 #workout .workout__add-set {
-  border: 1.5px solid var(--line-strong, rgba(255, 255, 255, 0.28));
+  border: 1.5px solid var(--line-strong, rgba(var(--ink), 0.28));
   border-radius: 999px;
   color: var(--white);
   justify-content: center;

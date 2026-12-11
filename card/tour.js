@@ -68,15 +68,15 @@
     },
     {
       target: () => document.querySelector(".bottom-nav__item:nth-of-type(3)"),
-      eyebrow: "Muscles",
-      headline: "See What You're Training",
-      html: "A figure that lights up red for every muscle you've worked this week — primary muscles bright, secondary muscles lighter. A quick gut-check that nothing's being missed.",
+      eyebrow: "Fuel",
+      headline: "Fuel the Work You're Putting In",
+      html: "Snap a photo of a meal or scan a barcode and it's logged. Training builds the signal to grow — <b>what you eat is what you actually grow with</b>.",
     },
     {
       target: () => document.querySelector(".bottom-nav__item:nth-of-type(4)"),
-      eyebrow: "Macros",
-      headline: "Fuel the Work You're Putting In",
-      html: "Snap a photo of a meal or scan a barcode and it's logged. Training builds the signal to grow — <b>what you eat is what you actually grow with</b>.",
+      eyebrow: "Progress",
+      headline: "See How Far You've Come",
+      html: "Your lifts, personal bests, workouts and the muscles you've trained, all in one place.",
     },
     {
       target: () => document.getElementById("bookBtn"),

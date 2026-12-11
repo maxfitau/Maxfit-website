@@ -148,7 +148,7 @@
 }
 
 .lib-heat-row__fill--secondary {
-  background: #cccccc;
+  background: var(--grey);
 }
 
 .lib-heat-row__num {

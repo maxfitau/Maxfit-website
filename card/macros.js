@@ -402,8 +402,11 @@
   }
 
   async function changeDay(delta) {
-    const next = shiftDate(state.viewDate, delta);
-    if (next > MacroCore.sydneyDate()) return;
+    return goToDay(shiftDate(state.viewDate, delta));
+  }
+
+  async function goToDay(next) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(next) || next > MacroCore.sydneyDate() || next === state.viewDate) return;
     state.viewDate = next;
     state.day = { date: next, entries: [], totals: MacroCore.sumTotals([]) };
     render();
@@ -419,32 +422,31 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Home view: the "concentric rings" layout (2026-10-13). A header panel
-  // (day switcher, plan button, protein/carbs/fat rings, calorie bar), then
-  // Log Food + Food Q&A, the four meals, and the plan-ahead tiles.
+  // The Fuel screen (MaxFit 2.0): title and week strip, what's left today in a
+  // ring, the three macros as bars, the food diary by meal, then Log food.
+  // Styled in card/fuel.css. Nothing here works anything out that Fuel didn't
+  // already: it's the client's own targets and what they've logged.
   // ---------------------------------------------------------------------------
 
-  // Ring radii in the 180-unit SVG: protein outside, fat inside.
-  const RINGS = [
-    { key: "protein_g", id: "p", r: 82 },
-    { key: "carbs_g", id: "c", r: 66 },
-    { key: "fat_g", id: "f", r: 50 },
-  ];
-
-  // What the rings and calorie bar last showed. A re-render (food logged,
-  // day changed) draws them here first, then paintRings() moves them to the
-  // new values so they animate instead of jumping. Starts empty, so the
-  // first paint grows in.
-  const shown = { p: 0, c: 0, f: 0, sp: 0, sc: 0, sf: 0 };
-
-  // Plan button icons, outlines in the plan's own colour (see macros.css).
   const TIER_OUTLINES = {
     silver: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5 L19 5.5 V11 C19 15.8 15.8 19.6 12 21.5 C8.2 19.6 5 15.8 5 11 V5.5 Z"/></svg>',
     gold: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.8 L14.6 9 L21.2 9.5 L16.2 13.9 L17.8 20.5 L12 16.9 L6.2 20.5 L7.8 13.9 L2.8 9.5 L9.4 9 Z"/></svg>',
     diamond: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 9 L7.5 4 H16.5 L20.5 9 L12 20.5 Z M3.5 9 H20.5 M9.5 4 L8 9 L12 20.5 L16 9 L14.5 4"/></svg>',
   };
 
-  /** "Tue 13 Oct" or "Monday", for the day switcher. */
+  const MACROS_ROW = [
+    { key: "protein_g", id: "p", label: "Protein", icon: "beef" },
+    { key: "carbs_g", id: "c", label: "Carbohydrates", icon: "wheat" },
+    { key: "fat_g", id: "f", label: "Fat", icon: "droplet" },
+  ];
+  const MEAL_ICONS = { breakfast: "soup", lunch: "utensils", dinner: "utensils-crossed", snack: "apple" };
+  const RING_R = 70;
+
+  // What the ring and bars last showed. A re-render (food logged, edited or
+  // undone) starts from these, so they glide to the new value instead of
+  // refilling from empty.
+  const shown = { k: 0, p: 0, c: 0, f: 0 };
+
   function dayText(ymd, opts) {
     const [y, m, d] = ymd.split("-").map(Number);
     return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-AU", Object.assign({ timeZone: "UTC" }, opts)).replace(",", "");
@@ -462,75 +464,31 @@
     return `${h % 12 || 12}:${times[0].slice(3)}${h < 12 ? "am" : "pm"}`;
   }
 
-  function ringsSvg(label) {
-    const circles = RINGS.map((ring) => {
-      const c = 2 * Math.PI * ring.r;
-      return (
-        `<circle class="fx-ring fx-ring--track fx-ring--${ring.id}" cx="90" cy="90" r="${ring.r}"></circle>` +
-        `<circle class="fx-ring fx-ring--bar fx-ring--${ring.id}" data-ring="${ring.id}" cx="90" cy="90" r="${ring.r}" ` +
-        `stroke-dasharray="${c.toFixed(2)}" transform="rotate(-90 90 90)" style="stroke-dashoffset:${(c * (1 - shown[ring.id])).toFixed(2)}"></circle>`
-      );
-    }).join("");
-    return `<svg class="fx-rings__svg" viewBox="0 0 180 180" role="img" aria-label="${esc(label)}">${circles}</svg>`;
+  /** Monday to Sunday of the week being looked at; days still to come can't be picked. */
+  function weekStripHtml(skeleton) {
+    const today = MacroCore.sydneyDate();
+    const monday = MacroCore.mondayOf(state.viewDate);
+    const days = [0, 1, 2, 3, 4, 5, 6].map((i) => {
+      const date = shiftDate(monday, i);
+      const on = date === state.viewDate;
+      const label = dayText(date, { weekday: "long", day: "numeric", month: "long" });
+      return `<button class="fx-week__day${on ? " is-on" : ""}${date === today ? " is-today" : ""}" type="button" data-act="day-pick" data-date="${date}" aria-label="${esc(label)}"${on ? ' aria-current="date"' : ""}${date > today || skeleton ? " disabled" : ""}>
+        <span>${esc(dayText(date, { weekday: "narrow" }))}</span><b class="num">${Number(date.slice(8))}</b></button>`;
+    });
+    return `<div class="fx-week" role="group" aria-label="Pick a day">${days.join("")}</div>`;
   }
 
-  /**
-   * MacroHeader: day switcher + plan button, the rings with what's left in
-   * the middle, the legend, and the calorie bar. `skeleton` draws the same
-   * shapes empty while the day loads, so nothing jumps when it arrives.
-   * Hidden calories: the middle shows protein left and there's no calorie
-   * bar, same rule as the rest of Fuel.
-   */
+  /** The title row, week strip and today's numbers. `skeleton` draws the same shapes empty while the day loads, so nothing jumps when it arrives. */
   function headerHtml(skeleton) {
     const g = skeleton ? null : state.targets;
     const t = state.day && !skeleton ? state.day.totals : MacroCore.sumTotals([]);
-    const today = isToday();
-    const fracs = {};
-    RINGS.forEach((ring) => (fracs[ring.id] = g && g[ring.key] > 0 ? Math.max(0, t[ring.key] / g[ring.key]) : 0));
-    const pct = (f) => Math.round(f * 100);
-
-    let num = "–";
-    let unit = skeleton ? "" : "No targets yet";
-    if (g && hideKcal()) {
-      const left = Math.round(g.protein_g - t.protein_g);
-      num = `${int(Math.abs(left))}g`;
-      unit = left >= 0 ? "Protein left" : "Protein over";
-    } else if (g) {
-      const left = Math.round(g.kcal - t.kcal);
-      num = int(Math.abs(left));
-      unit = left >= 0 ? "Kcal left" : "Kcal over";
-    }
-
-    const legend = RINGS.map((ring) => {
-      const label = { p: "Protein", c: "Carbs", f: "Fat" }[ring.id];
-      const eaten = Math.round(t[ring.key]);
-      const over = g ? eaten - Math.round(g[ring.key]) : 0;
-      return `
-        <div class="fx-legend__item fx-legend__item--${ring.id}">
-          <span class="fx-legend__label">${label}${over > 0 ? `<span class="fx-over">+${int(over)}g</span>` : ""}</span>
-          <span class="fx-legend__nums">${skeleton ? "<b>–</b>" : g ? `<b>${int(eaten)}</b> / ${int(g[ring.key])}g` : `<b>${int(eaten)}</b>g`}</span>
-        </div>`;
-    }).join("");
-
-    let below = "";
-    if (g && !hideKcal()) {
-      // Each macro's share of the calorie goal (4/4/9 kcal a gram), squeezed
-      // to fit if they add up past 100%.
-      const raw = { p: (t.protein_g * 4) / g.kcal, c: (t.carbs_g * 4) / g.kcal, f: (t.fat_g * 9) / g.kcal };
-      const sum = raw.p + raw.c + raw.f;
-      const k = sum > 1 ? 1 / sum : 1;
-      const seg = (id) =>
-        `<span class="fx-seg fx-seg--${id}" data-seg="${id}" data-frac="${(raw[id] * k).toFixed(4)}" style="width:${(shown["s" + id] * 100).toFixed(2)}%"></span>`;
-      below = `
-        <div class="fx-kcal">
-          <div class="fx-kcal__row"><span>${int(t.kcal)} / ${int(g.kcal)} kcal</span><span>${pct(g.kcal > 0 ? t.kcal / g.kcal : 0)}%</span></div>
-          <div class="fx-kcal__bar" aria-hidden="true">${seg("p")}${seg("c")}${seg("f")}</div>
-        </div>`;
-    } else if (!g && !skeleton) {
-      below = '<button class="fx-settargets" type="button" data-act="targets">Set your targets</button>';
-    } else if (skeleton) {
-      below = '<div class="fx-kcal" aria-hidden="true"><div class="fx-kcal__row"><span class="fx-skel fx-skel--text"></span></div><div class="fx-kcal__bar"></div></div>';
-    }
+    const hide = !skeleton && hideKcal();
+    const main = hide
+      ? { eaten: t.protein_g, goal: g && g.protein_g, unit: "g", what: "protein" }
+      : { eaten: t.kcal, goal: g && g.kcal, unit: "kcal", what: "" };
+    const left = g ? Math.round(main.goal - main.eaten) : 0;
+    const frac = g && main.goal > 0 ? Math.max(0, main.eaten / main.goal) : 0;
+    const c = 2 * Math.PI * RING_R;
 
     const tierBtn = skeleton
       ? '<span class="fx-tier fx-tier--skel" aria-hidden="true"></span>'
@@ -538,52 +496,75 @@
       ? `<button class="fx-tier fx-tier--${tier()}" type="button" data-act="plans" aria-label="${TIER_NAMES[tier()]} membership">${TIER_OUTLINES[tier()]}</button>`
       : "";
 
+    const centre = skeleton
+      ? '<span class="skeleton fx-skel-num"></span>'
+      : g
+      ? `<b class="fx-ring__num num">${int(Math.abs(left))}</b><span>${main.unit} ${main.what}</span><span>${left >= 0 ? "remaining" : "over"}</span>`
+      : '<b class="fx-ring__num">–</b><span>No targets yet</span>';
+
+    const side = skeleton
+      ? '<div class="fx-totals"><span class="skeleton fx-skel-line"></span><span class="skeleton fx-skel-line"></span></div>'
+      : g
+      ? `<dl class="fx-totals">
+           <div><dt>Consumed</dt><dd class="num">${int(main.eaten)} <small>${main.unit}</small></dd></div>
+           <div><dt>${hide ? "Protein target" : "Daily target"}</dt><dd class="num">${int(main.goal)} <small>${main.unit}</small></dd></div>
+         </dl>`
+      : `<div class="fx-totals"><p>Set your daily targets and this fills in as you log.</p><button class="fx-settargets btn btn--secondary" type="button" data-act="targets">Set targets</button></div>`;
+
+    const macros = MACROS_ROW.map((m) => {
+      const eaten = Math.round(t[m.key]);
+      const goal = g ? Math.round(g[m.key]) : 0;
+      const f = goal > 0 ? Math.min(1, eaten / goal) : 0;
+      const over = goal && eaten > goal ? eaten - goal : 0;
+      return `
+        <div class="fx-macro fx-macro--${m.id}">
+          <span class="fx-macro__icon">${MaxSvg(m.icon, 24)}</span>
+          <span class="fx-macro__row">
+            <span>${m.label}</span>
+            <span class="num">${skeleton ? "–" : g ? `<b>${int(eaten)}</b> / ${int(goal)} g${over ? ` <span class="fx-over">+${int(over)}</span>` : ""}` : `<b>${int(eaten)}</b> g`}</span>
+          </span>
+          <span class="bar"><span data-seg="${m.id}" data-frac="${f.toFixed(4)}" style="width:${(shown[m.id] * 100).toFixed(2)}%"></span></span>
+        </div>`;
+    }).join("");
+
     return `
-      <section class="fx-head" aria-label="Today's macros">
-        <div class="fx-head__top">
-          <div class="fx-day">
-            <button class="fx-day__btn" type="button" data-act="day-prev" aria-label="Previous day"${skeleton ? " disabled" : ""}>${ICONS.left}</button>
-            <div class="fx-day__text">
-              <h1 class="fx-day__name">${today ? "Today" : esc(dayText(state.viewDate, { weekday: "long" }))}</h1>
-              <span class="fx-day__date">${esc(dayText(state.viewDate, { weekday: "short", day: "numeric", month: "short" }))}</span>
-            </div>
-            <button class="fx-day__btn" type="button" data-act="day-next" aria-label="Next day"${today || skeleton ? " disabled" : ""}>${ICONS.right}</button>
-          </div>
-          ${tierBtn}
+      <header class="fx-title">
+        <h1>Nutrition</h1>
+        ${tierBtn}
+        <label class="fx-datebtn" aria-label="Pick any date">${MaxSvg("calendar-days", 22)}
+          <input type="date" max="${MacroCore.sydneyDate()}" value="${state.viewDate}" data-date-input${skeleton ? " disabled" : ""} />
+        </label>
+      </header>
+      ${weekStripHtml(skeleton)}
+      <section class="panel fx-summary" aria-label="${isToday() ? "Today" : esc(dayText(state.viewDate, { weekday: "long" }))}'s total">
+        <div class="fx-ring" data-frac="${Math.min(1, frac).toFixed(4)}">
+          <svg viewBox="0 0 160 160" aria-hidden="true">
+            <circle class="fx-ring__track" cx="80" cy="80" r="${RING_R}"></circle>
+            <circle class="fx-ring__bar" data-ring="k" cx="80" cy="80" r="${RING_R}" stroke-dasharray="${c.toFixed(2)}" transform="rotate(-90 80 80)" style="stroke-dashoffset:${(c * (1 - shown.k)).toFixed(2)}"></circle>
+          </svg>
+          <div class="fx-ring__centre">${centre}</div>
         </div>
-        <div class="fx-rings-row">
-          <div class="fx-rings" data-fracs="${fracs.p.toFixed(4)},${fracs.c.toFixed(4)},${fracs.f.toFixed(4)}">
-            ${ringsSvg(skeleton ? "Loading your macros" : `Protein ${pct(fracs.p)}%, carbs ${pct(fracs.c)}%, fat ${pct(fracs.f)}% of goal`)}
-            <div class="fx-rings__centre">
-              <span class="fx-rings__num${num.length >= 5 ? " fx-rings__num--long" : ""}">${num}</span>
-              ${unit ? `<span class="fx-rings__unit">${unit}</span>` : ""}
-            </div>
-          </div>
-          <div class="fx-legend">${legend}</div>
-        </div>
-        ${below}
-      </section>`;
+        ${side}
+      </section>
+      <section class="panel fx-macros" aria-label="Protein, carbohydrates and fat">${macros}</section>`;
   }
 
-  /** Moves the rings and calorie bar from where they were drawn to their real values (CSS animates it). */
+  /** Moves the ring and bars from where they were drawn to their real values (CSS animates it). */
   function paintRings() {
-    const box = els.panelFuel.querySelector("[data-fracs]");
-    if (!box) return;
-    const fr = box.dataset.fracs.split(",").map(Number);
-    box.getBoundingClientRect(); // commit the starting point first, or there's nothing to animate from
-    els.panelFuel.querySelectorAll("[data-ring]").forEach((el, i) => {
-      const f = Math.min(1, fr[i] || 0);
-      el.style.strokeDashoffset = (2 * Math.PI * RINGS[i].r * (1 - f)).toFixed(2);
-      shown[el.dataset.ring] = f;
-    });
+    const ring = els.panelFuel.querySelector("[data-ring]");
+    if (!ring) return;
+    ring.getBoundingClientRect(); // commit the starting point first, or there's nothing to animate from
+    const k = Number(ring.closest("[data-frac]").dataset.frac) || 0;
+    ring.style.strokeDashoffset = (2 * Math.PI * RING_R * (1 - k)).toFixed(2);
+    shown.k = k;
     els.panelFuel.querySelectorAll("[data-seg]").forEach((el) => {
       const f = Math.min(1, Number(el.dataset.frac) || 0);
       el.style.width = (f * 100).toFixed(2) + "%";
-      shown["s" + el.dataset.seg] = f;
+      shown[el.dataset.seg] = f;
     });
   }
 
-  /** ActionsRow: Log Food, Food Q&A, and today's AI scans left. */
+  /** Log food (every way in), Food Q&A, and today's AI uses left. */
   function actionsHtml(skeleton) {
     const ai = state.aiEnabled;
     const usedUp = !skeleton && aiUsedUp();
@@ -595,44 +576,55 @@
     // Out of AI scans still opens the chooser: barcode and search are free.
     return `
       <div class="fx-actions">
-        <button class="fx-scan${usedUp ? " is-out" : ""}" type="button" data-act="scan"${skeleton ? " disabled" : ""}>${ICONS.add}<span>Log Food</span></button>
-        ${ai || skeleton ? `<button class="fx-ask" type="button" data-act="ask" aria-label="Food Q&amp;A: general questions about healthy eating"${skeleton ? " disabled" : ""}>${ICONS.askFuel}<span>Food Q&amp;A</span></button>` : ""}
+        <button class="fx-scan btn btn--primary${usedUp ? " is-out" : ""}" type="button" data-act="scan"${skeleton ? " disabled" : ""}>${MaxSvg("plus", 24)}<span>Log food</span></button>
+        ${ai || skeleton ? `<button class="fx-ask btn btn--secondary" type="button" data-act="ask" aria-label="Food Q&amp;A: general questions about healthy eating"${skeleton ? " disabled" : ""}>${MaxSvg("message-circle", 22)}<span>Q&amp;A</span></button>` : ""}
       </div>
       ${caption ? `<p class="fx-caption">${caption}</p>` : ""}`;
   }
 
-  /** MealList: Breakfast, Lunch, Dinner, Snacks. Logged ones open their foods; empty ones get a + to add straight into that meal. */
+  /** The food diary: Breakfast, Lunch, Dinner, Snacks. Logged ones list their foods and open; empty ones add straight into that meal. */
   function mealListHtml(skeleton) {
     const entries = state.day && !skeleton ? state.day.entries : [];
     const rows = MacroCore.MEALS.map((meal) => {
       const name = MEAL_LABELS[meal];
+      const icon = `<span class="fx-meal__icon">${MaxSvg(MEAL_ICONS[meal] || "utensils", 24)}</span>`;
       if (skeleton) {
-        return '<div class="fx-meal" aria-hidden="true"><span class="fx-skel fx-skel--name"></span><span class="fx-skel fx-skel--btn"></span></div>';
+        return `<div class="fx-meal" aria-hidden="true">${icon}<span class="fx-meal__main"><span class="skeleton fx-skel-line"></span></span></div>`;
       }
       const items = entries.filter((e) => e.meal === meal);
       if (!items.length) {
         return `
-          <div class="fx-meal">
-            <span class="fx-meal__name fx-meal__name--empty">${name}</span>
-            <button class="fx-add" type="button" data-act="meal-add" data-meal="${meal}" aria-label="Add ${name}">${ICONS.plus}</button>
-          </div>`;
+          <button class="fx-meal fx-meal--empty" type="button" data-act="meal-add" data-meal="${meal}" aria-label="Add ${name}">
+            ${icon}
+            <span class="fx-meal__main"><span class="fx-meal__name">${name}</span><span class="fx-meal__foods">Nothing logged</span></span>
+            <span class="fx-meal__go">${MaxSvg("plus", 22)}</span>
+          </button>`;
       }
       const sum = MacroCore.sumTotals(items);
       const time = firstTime(items);
       return `
         <button class="fx-meal" type="button" data-act="meal-open" data-meal="${meal}">
+          ${icon}
           <span class="fx-meal__main">
             <span class="fx-meal__name">${name}${time ? `<span class="fx-meal__time"> · ${time}</span>` : ""}</span>
-            <span class="fx-chips">
-              <span class="fx-chip fx-chip--p">P ${int(sum.protein_g)}g</span>
-              <span class="fx-chip fx-chip--c">C ${int(sum.carbs_g)}g</span>
-              <span class="fx-chip fx-chip--f">F ${int(sum.fat_g)}g</span>
-            </span>
+            <span class="fx-meal__foods">${esc(items.map((e) => e.name).join(", "))}</span>
           </span>
-          ${hideKcal() ? "" : `<span class="fx-meal__kcal">${int(sum.kcal)}<small>kcal</small></span>`}
+          <span class="fx-meal__kcal num">${hideKcal() ? `${int(sum.protein_g)}<small>g protein</small>` : `${int(sum.kcal)}<small>kcal</small>`}</span>
+          <span class="fx-meal__go">${MaxSvg("chevron-right", 20)}</span>
         </button>`;
     }).join("");
-    return `<section class="fx-meals" aria-label="Meals"><h2 class="fx-h2">Meals</h2>${rows}</section>`;
+    return `
+      <section class="fx-meals" aria-label="Food diary">
+        <div class="fx-diary-head">
+          <h2>Food diary</h2>
+          <div class="fx-daynav">
+            <button type="button" data-act="day-prev" aria-label="Previous day"${skeleton ? " disabled" : ""}>${MaxSvg("chevron-left", 20)}</button>
+            <span>${esc(isToday() ? "Today" : dayText(state.viewDate, { weekday: "short", day: "numeric", month: "short" }))}</span>
+            <button type="button" data-act="day-next" aria-label="Next day"${isToday() || skeleton ? " disabled" : ""}>${MaxSvg("chevron-right", 20)}</button>
+          </div>
+        </div>
+        ${rows}
+      </section>`;
   }
 
   function tileHtml(act, tone, icon, title, sub) {
@@ -771,13 +763,13 @@
     els.panelFuel.innerHTML = `
       <div class="fx">
         ${headerHtml(false)}
-        <div class="fx-body">
-          ${actionsHtml(false)}
-          ${mealListHtml(false)}
-          ${planAheadHtml()}
-        </div>
+        ${mealListHtml(false)}
+        <div class="fx-log">${actionsHtml(false)}</div>
+        ${planAheadHtml()}
       </div>`;
     paintRings();
+    // Home shows today's food too (home.js).
+    if (isToday()) document.dispatchEvent(new CustomEvent("maxfit:fuel", { detail: { targets: state.targets, day: state.day, member: state.member } }));
   }
 
   /** The same layout, empty, while the day loads. */
@@ -785,10 +777,8 @@
     els.panelFuel.innerHTML = `
       <div class="fx" aria-busy="true">
         ${headerHtml(true)}
-        <div class="fx-body">
-          ${actionsHtml(true)}
-          ${mealListHtml(true)}
-        </div>
+        ${mealListHtml(true)}
+        <div class="fx-log">${actionsHtml(true)}</div>
       </div>`;
   }
 
@@ -799,12 +789,17 @@
     if (state.loaded) render();
   });
 
+  els.panelFuel.addEventListener("change", (e) => {
+    if (e.target.matches("[data-date-input]") && e.target.value) goToDay(e.target.value);
+  });
+
   els.panelFuel.addEventListener("click", (e) => {
     const btn = e.target.closest("[data-act]");
     if (!btn) return;
     const act = btn.dataset.act;
     if (act === "retry") load();
     else if (act === "day-prev" || act === "day-next") changeDay(act === "day-prev" ? -1 : 1);
+    else if (act === "day-pick") goToDay(btn.dataset.date);
     else if (act === "scan") {
       state.addMeal = null;
       openScanChooser();
@@ -3634,4 +3629,12 @@
   // switcher any more either (2026-10-02): the bottom nav already does that.
   // Back from a Fuel checkout (?paid=, booking payments return to book.html) opens Fuel, so the payment is picked up straight away.
   showTab(window.location.hash === "#fuel" || returnedSession ? "fuel" : "card");
+  // Tapping Home or Fuel in the bottom nav while already on this page only changes the address after the #.
+  window.addEventListener("hashchange", () => {
+    const fuel = window.location.hash === "#fuel";
+    if (fuel === !els.panelFuel.hidden) return;
+    closeSheet();
+    showTab(fuel ? "fuel" : "card");
+    window.scrollTo(0, 0);
+  });
 })();

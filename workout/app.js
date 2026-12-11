@@ -131,6 +131,9 @@ const els = {
   restMinus: document.getElementById("restMinus"),
   restPlus: document.getElementById("restPlus"),
   restClose: document.getElementById("restClose"),
+  restPause: document.getElementById("restPause"),
+  restReset: document.getElementById("restReset"),
+  restTarget: document.getElementById("restTarget"),
 };
 
 function showStatus(message, isError) {
@@ -247,10 +250,40 @@ let restRemaining = 0;
 let restInterval = null;
 let restDoneTimeout = null;
 let restIsOneOff = false; // a superset's own rest: -15/+15 change this countdown only, not the page's usual rest
+let restTargetSeconds = 90; // what this countdown started from, for Restart and the "90 sec target" line
+let restPaused = false;
 
 function formatRest(totalSeconds) {
   const s = Math.max(0, totalSeconds);
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function paintRestControls_() {
+  if (els.restTarget) els.restTarget.textContent = `${restTargetSeconds} sec target`;
+  if (els.restPause) {
+    els.restPause.innerHTML = MaxSvg(restPaused ? "play" : "pause", 22);
+    els.restPause.setAttribute("aria-label", restPaused ? "Resume rest timer" : "Pause rest timer");
+  }
+  els.restTimer.classList.toggle("workout__rest--paused", restPaused);
+}
+
+/** One tick of the rest countdown. */
+function restTick_() {
+  restRemaining -= 1;
+  if (restRemaining <= 0) {
+    clearInterval(restInterval);
+    restInterval = null;
+    restRemaining = 0;
+    els.restValue.textContent = formatRest(0);
+    els.restLabel.textContent = "Rest's up — go!";
+    els.restTimer.classList.add("workout__rest--done");
+    if (navigator.vibrate) navigator.vibrate([150, 100, 150]);
+    restDoneTimeout = setTimeout(() => {
+      els.restTimer.hidden = true;
+    }, 4000);
+    return;
+  }
+  els.restValue.textContent = formatRest(restRemaining);
 }
 
 /** Keeps the floating bar clear of the bottom-nav pill, measured rather than guessed — the pill's real height and safe-area offset vary by device, same approach bottom-nav.js uses for its own spacer. */
@@ -266,52 +299,60 @@ function startRestTimer(options) {
   clearInterval(restInterval);
   clearTimeout(restDoneTimeout);
   els.restTimer.classList.remove("workout__rest--done");
-  els.restLabel.textContent = (options && options.label) || "Rest";
+  els.restLabel.textContent = (options && options.label) || "Rest timer";
   restIsOneOff = Boolean(options && options.seconds);
   restRemaining = restIsOneOff ? options.seconds : restDuration;
+  restTargetSeconds = restRemaining;
+  restPaused = false;
+  paintRestControls_();
   els.restValue.textContent = formatRest(restRemaining);
-  positionRestTimer();
   els.restTimer.hidden = false;
-  restInterval = setInterval(() => {
-    restRemaining -= 1;
-    if (restRemaining <= 0) {
-      clearInterval(restInterval);
-      restInterval = null;
-      restRemaining = 0;
-      els.restValue.textContent = formatRest(0);
-      els.restLabel.textContent = "Rest's up — go!";
-      els.restTimer.classList.add("workout__rest--done");
-      if (navigator.vibrate) navigator.vibrate([150, 100, 150]);
-      restDoneTimeout = setTimeout(() => {
-        els.restTimer.hidden = true;
-      }, 4000);
-      return;
-    }
-    els.restValue.textContent = formatRest(restRemaining);
-  }, 1000);
+  document.body.classList.add("is-resting");
+  positionRestTimer();
+  restInterval = setInterval(restTick_, 1000);
 }
 
 function stopRestTimer() {
   clearInterval(restInterval);
   clearTimeout(restDoneTimeout);
   restInterval = null;
+  restPaused = false;
   els.restTimer.hidden = true;
+  document.body.classList.remove("is-resting");
 }
 
 els.restMinus.addEventListener("click", () => {
   if (!restIsOneOff) restDuration = Math.max(15, restDuration - 15);
-  if (restInterval) {
+  if (restInterval || restPaused) {
     restRemaining = Math.max(1, restRemaining - 15);
+    restTargetSeconds = Math.max(15, restTargetSeconds - 15);
     els.restValue.textContent = formatRest(restRemaining);
+    paintRestControls_();
   }
 });
 els.restPlus.addEventListener("click", () => {
   if (!restIsOneOff) restDuration = Math.min(600, restDuration + 15);
-  if (restInterval) {
+  if (restInterval || restPaused) {
     restRemaining += 15;
+    restTargetSeconds += 15;
     els.restValue.textContent = formatRest(restRemaining);
+    paintRestControls_();
   }
 });
+if (els.restPause) {
+  els.restPause.addEventListener("click", () => {
+    if (restPaused) {
+      restPaused = false;
+      restInterval = setInterval(restTick_, 1000);
+    } else if (restInterval) {
+      restPaused = true;
+      clearInterval(restInterval);
+      restInterval = null;
+    }
+    paintRestControls_();
+  });
+}
+if (els.restReset) els.restReset.addEventListener("click", () => startRestTimer(restIsOneOff ? { seconds: restTargetSeconds } : undefined));
 els.restClose.addEventListener("click", stopRestTimer);
 window.addEventListener("resize", () => {
   if (!els.restTimer.hidden) positionRestTimer();
@@ -653,6 +694,78 @@ function markSetInvalid_(row, field, message) {
   }
 }
 
+/**
+ * The Previous column: "80 × 8" under its heading. The words a screen reader
+ * needs ("Last time:", "kg") are there but not drawn. At another gym the whole
+ * sentence shows on its own line.
+ */
+function fillPrevious_(el, last) {
+  const hidden = (text) => {
+    const span = document.createElement("span");
+    span.className = "sr-only";
+    span.textContent = text;
+    return span;
+  };
+  if (last && last.elsewhere) {
+    el.textContent = `Last time: ${lastTimeText_(last)}`;
+    return;
+  }
+  el.replaceChildren(hidden("Last time: "));
+  if (!last) {
+    el.append("—");
+    return;
+  }
+  el.append(formatWeight(last.weight), hidden(" kg"), Number.isFinite(last.reps) ? ` × ${last.reps}` : "");
+}
+
+/** The column headings over a block of sets. */
+function buildSetTableHead_() {
+  const head = document.createElement("div");
+  head.className = "workout__table-head";
+  head.setAttribute("aria-hidden", "true");
+  head.innerHTML = `<span>Set</span><span>Previous</span><span>Weight (kg)</span><span>Reps</span><span>${MaxSvg("check", 18)}</span>`;
+  return head;
+}
+
+/** A small body figure with this exercise's muscles lit, as its picture. Null when we don't know its muscles. */
+function buildExerciseFigure_(name) {
+  if (typeof muscleFigureSvg !== "function") return null;
+  const muscles = resolveExerciseMuscles_(name, exerciseIndex_);
+  if (!muscles.primary.length && !muscles.secondary.length) return null;
+  const entry = exerciseIndex_.byExact[String(name).toLowerCase()];
+  const box = document.createElement("span");
+  box.className = "workout__figure";
+  box.setAttribute("aria-hidden", "true");
+  const view = entry && /back/i.test(entry.bestView || "") ? "back" : "front";
+  box.innerHTML = muscleFigureSvg(view, `fig-${++figureCount_}`);
+  paintMuscleFigure(box.querySelector("svg"), muscles.primary, muscles.secondary);
+  box.querySelectorAll("title").forEach((t) => t.remove()); // decoration here: the muscles are written beside it
+  return box;
+}
+let figureCount_ = 0;
+
+/** "Chest · Barbell" under an exercise's name, from the Exercises tab. */
+function exerciseKind_(name) {
+  const key = String(name).toLowerCase();
+  const entry = exerciseIndex_.byExact[key];
+  const equipment = equipmentByName_[key];
+  const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
+  return [entry && entry.bodyPart, equipment && equipment !== "none" ? cap(equipment) : ""].filter(Boolean).join(" · ");
+}
+
+/** "Personal best: 85 kg × 8" — at this gym, for a gym's own machine. Nothing when there's no weighted history. */
+function buildBestChip_(ctx, name) {
+  const key = String(name).toLowerCase();
+  if (hiddenFromProgress_.has(key)) return null;
+  const best = allTimeBestSet_(ctx.setRows, ctx.setCol, ctx.clientSlug, key, isPerGym_(name) ? ctx.gym || "" : undefined);
+  if (!best || !(best.weight > 0)) return null;
+  const chip = document.createElement("p");
+  chip.className = "workout__pb-chip";
+  chip.innerHTML = MaxSvg("trophy", 16);
+  chip.append(`Personal best: ${formatWeight(best.weight)} kg${best.reps ? ` × ${best.reps}` : ""}`);
+  return chip;
+}
+
 /** "40 kg × 8", plus where it was when that wasn't this gym ("40 kg × 8 at Anytime Leichhardt"). */
 function lastTimeText_(last) {
   const numbers = `${formatWeight(last.weight)} kg${Number.isFinite(last.reps) ? ` × ${last.reps}` : ""}`;
@@ -784,8 +897,11 @@ function buildSetRow(exercise, setNumber, initial, onSave, options) {
 
     const last = document.createElement("p");
     last.className = "workout__set-last";
-    last.textContent = row._last ? `Last time: ${lastTimeText_(row._last)}` : "Last time: —";
-    if (row._last && row._last.elsewhere) last.classList.add("workout__set-last--elsewhere"); // wraps, so the gym's name is never cut off
+    fillPrevious_(last, row._last);
+    if (row._last && row._last.elsewhere) {
+      last.classList.add("workout__set-last--elsewhere"); // wraps, so the gym's name is never cut off
+      row.classList.add("workout__set--elsewhere");
+    }
     row.appendChild(last);
 
     const weightWrap = document.createElement("div");
@@ -1703,8 +1819,16 @@ function updateProgress_(ctx) {
   if (!ctx.items) return;
   const total = ctx.items.length;
   const done = ctx.items.filter(itemDone_).length;
+  const sets = ctx.items.reduce((n, item) => n + itemTotalCount_(item), 0);
+  const setsDone = ctx.items.reduce((n, item) => n + itemSavedCount_(item), 0);
+  const pct = sets ? Math.round((setsDone / sets) * 100) : 0;
   if (ctx.progressTextEl) ctx.progressTextEl.textContent = total ? `${done} of ${total} done` : "";
-  if (ctx.progressFillEl) ctx.progressFillEl.style.width = total ? `${(done / total) * 100}%` : "0%";
+  if (ctx.progressFillEl) ctx.progressFillEl.style.width = `${pct}%`;
+  if (ctx.progressPctEl) ctx.progressPctEl.textContent = `${pct}%`;
+  ctx.items.forEach((item) => {
+    paintTally_(item);
+    if (item.syncRemove) item.syncRemove();
+  });
 }
 
 // ---- Show all -----------------------------------------------------------
@@ -1720,14 +1844,23 @@ function renderExerciseBody_(ctx, item) {
 
   const head = document.createElement("div");
   head.className = "workout__exercise-head";
+  const figure = buildExerciseFigure_(item.exercise.name);
+  if (figure) head.appendChild(figure);
+  const titles = document.createElement("div");
+  titles.className = "workout__exercise-titles";
   const name = document.createElement("h2");
   name.className = "workout__exercise-name";
   name.appendChild(makeExerciseNameLink_(ctx, item.exercise.name));
-  head.appendChild(name);
+  titles.appendChild(name);
+  const kind = exerciseKind_(item.exercise.name);
   const target = document.createElement("span");
   target.className = "workout__exercise-target";
-  target.textContent = item.isExtra ? "Extra" : `${item.exercise.reps ? `${item.exercise.sets} × ${item.exercise.reps}` : `${item.exercise.sets} ${item.exercise.sets === 1 ? "set" : "sets"}`}${Number(item.exercise.dropSets) > 0 ? " + drop set" : ""}`;
-  head.appendChild(target);
+  const plan = item.isExtra ? "Extra" : `${item.exercise.reps ? `${item.exercise.sets} × ${item.exercise.reps}` : `${item.exercise.sets} ${item.exercise.sets === 1 ? "set" : "sets"}`}${Number(item.exercise.dropSets) > 0 ? " + drop set" : ""}`;
+  target.textContent = [plan, kind].filter(Boolean).join(" · ");
+  titles.appendChild(target);
+  const chip = buildBestChip_(ctx, item.exercise.name);
+  if (chip) titles.appendChild(chip);
+  head.appendChild(titles);
   head.appendChild(buildWatchButton_(item.exercise, "small"));
   wrap.appendChild(head);
 
@@ -1751,7 +1884,15 @@ function renderExerciseBody_(ctx, item) {
   };
   item.repaintDrops = paint;
   paint();
+  wrap.appendChild(buildSetTableHead_());
   wrap.appendChild(setsWrap);
+
+  const tally = document.createElement("div");
+  tally.className = "workout__tally";
+  tally.innerHTML = '<span class="workout__tally-text"></span><span class="bar"><span></span></span>';
+  item.tallyEl = tally;
+  paintTally_(item);
+  wrap.appendChild(tally);
 
   const actions = document.createElement("div");
   actions.className = "workout__set-actions";
@@ -1762,8 +1903,30 @@ function renderExerciseBody_(ctx, item) {
   addBtn.addEventListener("click", () => {
     item.sets.addRow(true);
     paint();
+    syncRemove();
     updateProgress_(ctx);
   });
+  // Takes off the last set, as long as it hasn't been done.
+  const removeBtn = document.createElement("button");
+  removeBtn.type = "button";
+  removeBtn.className = "workout__add-set workout__remove-set";
+  removeBtn.textContent = "− Remove set";
+  const syncRemove = () => {
+    const rows = item.sets.rows;
+    removeBtn.disabled = rows.length < 2 || Boolean(rows[rows.length - 1]._saved);
+  };
+  item.syncRemove = syncRemove;
+  removeBtn.addEventListener("click", () => {
+    syncRemove();
+    if (removeBtn.disabled) return;
+    const gone = item.sets.rows.pop();
+    ctx.drops.delete(dropKey_(gone.dataset.exercise, gone.dataset.setNumber));
+    paint();
+    syncRemove();
+    updateProgress_(ctx);
+    if (ctx.onItemChanged) ctx.onItemChanged(item);
+  });
+  syncRemove();
   const dropBtn = buildDropsetButton_(() => {
     // On the set they've just done: the last one ticked, or the last set if none are yet.
     const done = item.sets.rows.filter((r) => r._saved);
@@ -1778,10 +1941,19 @@ function renderExerciseBody_(ctx, item) {
     const drops = setsWrap.querySelectorAll(".workout__drop");
     centreOn_(Array.from(drops).find((el) => !el.classList.contains("workout__set--saved")) || drops[drops.length - 1]);
   });
-  actions.append(addBtn, dropBtn);
+  actions.append(addBtn, removeBtn, dropBtn);
   wrap.appendChild(actions);
 
   return wrap;
+}
+
+/** "2 of 3 sets completed", under an exercise's sets. */
+function paintTally_(item) {
+  if (!item.tallyEl) return;
+  const total = itemTotalCount_(item);
+  const done = itemSavedCount_(item);
+  item.tallyEl.querySelector(".workout__tally-text").textContent = `${done} of ${total} set${total === 1 ? "" : "s"} completed`;
+  item.tallyEl.querySelector(".bar > span").style.width = total ? `${(done / total) * 100}%` : "0%";
 }
 
 function workSecondsText_(seconds) {
@@ -2498,6 +2670,7 @@ function renderSupersetBody_(ctx, item) {
       title.className = "workout__ss-round-title";
       title.textContent = `Round ${round} of ${rounds}`;
       body.appendChild(title);
+      body.appendChild(buildSetTableHead_());
       roundItems.forEach((o) => {
         const isNow = o === now;
         const itemWrap = document.createElement("div");
@@ -2743,7 +2916,13 @@ function layoutChecklist_(ctx) {
       row.classList.toggle("workout__cl-row--done", done);
       const badge = document.createElement("span");
       badge.className = "workout__cl-badge";
-      badge.innerHTML = done ? TICK_SVG : String(idx + 1);
+      const figure = !done && item.type === "exercise" ? buildExerciseFigure_(item.exercise.name) : null;
+      if (figure) {
+        badge.classList.add("workout__cl-badge--figure");
+        badge.appendChild(figure);
+      } else {
+        badge.innerHTML = done ? TICK_SVG : String(idx + 1);
+      }
       const text = document.createElement("span");
       text.className = "workout__cl-text";
       const nameEl = document.createElement("span");
@@ -2751,9 +2930,12 @@ function layoutChecklist_(ctx) {
       nameEl.textContent = itemName_(item);
       const sub = document.createElement("span");
       sub.className = "workout__cl-sub";
-      sub.textContent = checklistSummary_(item);
+      const next = !done && idx > ctx.checklistOpenIndex && ctx.items.findIndex((it, i) => i > ctx.checklistOpenIndex && !itemDone_(it)) === idx;
+      sub.textContent = (next ? "Up next · " : "") + checklistSummary_(item);
+      if (next) row.classList.add("workout__cl-row--next");
       text.append(nameEl, sub);
       row.append(badge, text);
+      row.insertAdjacentHTML("beforeend", `<span class="workout__cl-chev">${MaxSvg("chevron-right", 20)}</span>`);
       row.addEventListener("click", () => {
         ctx.checklistOpenIndex = idx;
         layoutChecklist_(ctx);
@@ -3110,10 +3292,10 @@ function showReview_(ctx, unfinished) {
   tickWrap.innerHTML = CHECK_CIRCLE_SVG;
   const title = document.createElement("h2");
   title.className = "workout__review-title";
-  title.textContent = "Workout Done";
+  title.textContent = "Workout done";
   const sub = document.createElement("p");
   sub.className = "workout__review-sub";
-  const firstName = (coachClientName || memberId || "").split(/\s+/)[0] || "there";
+  const firstName = (coachClientName || ctx.firstName || "").split(/\s+/)[0] || "there";
   sub.textContent = `Nice work, ${firstName}. ${ctx.workoutName} is ready to save.`;
   head.append(tickWrap, title, sub);
   wrap.appendChild(head);
@@ -3121,9 +3303,9 @@ function showReview_(ctx, unfinished) {
   const tiles = document.createElement("div");
   tiles.className = "workout__review-tiles";
   const tileData = [
-    ["TIME", ctx.isToday && !coachMode ? formatElapsed(ctx.finalElapsed || 0) : "—"],
-    ["SETS", String(sets.length)],
-    ["KG LIFTED", String(Math.round(totalKg))],
+    ["Time", ctx.isToday && !coachMode ? formatElapsed(ctx.finalElapsed || 0) : "—"],
+    ["Sets", String(sets.length)],
+    ["Kg lifted", Math.round(totalKg).toLocaleString("en-AU")],
   ];
   tiles.innerHTML = tileData.map(([label, value]) => `<div class="workout__review-tile"><span class="workout__review-tile-label">${label}</span><span class="workout__review-tile-value">${value}</span></div>`).join("");
   wrap.appendChild(tiles);
@@ -3246,6 +3428,9 @@ async function doSaveAndClose_(ctx, btn, warning, unfinished) {
     els.review.hidden = true;
     els.list.hidden = true;
     els.done.hidden = false;
+    rememberOpenWorkout_(null);
+    document.body.classList.remove("is-training");
+    document.querySelectorAll(".workout__head").forEach((head) => (head.hidden = true));
     els.done.scrollIntoView({ behavior: "smooth", block: "nearest" });
   } catch (err) {
     if (!ctx.dead) showStatus("Couldn't reach the server — your sets are saved on this phone. Tap Save & Close again when you have signal.", true);
@@ -3374,6 +3559,11 @@ function buildWorkoutHead_(ctx, shared, workoutName) {
   const wrap = document.createElement("div");
   wrap.className = "workout__head";
 
+  const eyebrow = document.createElement("p");
+  eyebrow.className = "eyebrow u-caps workout__eyebrow";
+  eyebrow.textContent = coachMode ? "Logging a workout" : "Active workout";
+  wrap.appendChild(eyebrow);
+
   const top = document.createElement("div");
   top.className = "workout__head-top";
   const name = document.createElement("h1");
@@ -3384,7 +3574,12 @@ function buildWorkoutHead_(ctx, shared, workoutName) {
   viewBtn.className = "workout__view-btn";
   viewBtn.innerHTML = `${VIEW_ICON_SVG}<span>View</span>`;
   viewBtn.addEventListener("click", () => openViewSheet_(ctx, shared));
-  top.append(name, viewBtn);
+  const finish = document.createElement("button");
+  finish.type = "button";
+  finish.className = "btn btn--primary workout__head-finish";
+  finish.textContent = "Finish";
+  finish.addEventListener("click", () => onFinishTapped_(ctx));
+  top.append(name, finish);
   wrap.appendChild(top);
 
   const pills = document.createElement("div");
@@ -3409,15 +3604,15 @@ function buildWorkoutHead_(ctx, shared, workoutName) {
   const timerPill = document.createElement("span");
   timerPill.className = "workout__pill workout__pill--timer";
   timerPill.hidden = coachMode || !ctx.isToday;
-  timerPill.innerHTML = `${CLOCK_ICON_SVG}<span class="workout__pill-text">0:00</span>`;
-  pills.appendChild(timerPill);
+  timerPill.innerHTML = `${CLOCK_ICON_SVG}<span class="workout__pill-text">0:00</span><span>elapsed</span>`;
+  wrap.appendChild(timerPill);
 
   const gymPill = GymPicker.pill(() => changeGym_(ctx, shared));
   gymPill.hidden = !ctx.needsGym;
   gymPill.setGym(ctx.gym);
   ctx.gymPillEl = gymPill;
   pills.appendChild(gymPill);
-  wrap.appendChild(pills);
+  pills.appendChild(viewBtn);
 
   const changedNote = document.createElement("p");
   changedNote.className = "workout__date-changed-note";
@@ -3429,7 +3624,6 @@ function buildWorkoutHead_(ctx, shared, workoutName) {
   resetBtn.textContent = "Back to today";
   resetBtn.addEventListener("click", () => changeDate(shared, sydneyDateStr()));
   changedNote.appendChild(resetBtn);
-  wrap.appendChild(changedNote);
 
   const progress = document.createElement("div");
   progress.className = "workout__progress";
@@ -3440,12 +3634,15 @@ function buildWorkoutHead_(ctx, shared, workoutName) {
   const progressFill = document.createElement("div");
   progressFill.className = "workout__progress-fill";
   progressBar.appendChild(progressFill);
-  progress.append(progressText, progressBar);
-  wrap.appendChild(progress);
+  const progressPct = document.createElement("span");
+  progressPct.className = "workout__progress-pct num";
+  progress.append(progressBar, progressPct, progressText);
+  wrap.append(progress, pills, changedNote);
 
   ctx.timerValueEl = timerPill.querySelector(".workout__pill-text");
   ctx.progressTextEl = progressText;
   ctx.progressFillEl = progressFill;
+  ctx.progressPctEl = progressPct;
 
   shared.syncDate = () => {
     const isToday = shared.date === sydneyDateStr();
@@ -3466,6 +3663,18 @@ function hasUnsavedEntries(ctx) {
   // always set both together — so there's genuinely nothing to catch here
   // for one; .classList doesn't exist on it either (not a DOM node).
   return allRows_(ctx).some((row) => row._touched && typeof row.classList !== "undefined" && !row.classList.contains("workout__set--saved"));
+}
+
+/** Keeps the open workout's name in the address, so a refresh (or the phone dropping the page) comes straight back to it. Null takes it out. */
+function rememberOpenWorkout_(name) {
+  try {
+    const url = new URL(window.location.href);
+    if (name) url.searchParams.set("workout", name);
+    else url.searchParams.delete("workout");
+    history.replaceState(null, "", url.toString());
+  } catch (err) {
+    // No history access: refreshing goes back to the list, and ticked sets are still saved.
+  }
 }
 
 function changeDate(shared, value) {
@@ -3624,6 +3833,7 @@ function renderWorkout(shared, workoutName, exercises, opts) {
     dateStr,
     isToday,
     beforeKey: dateSortKey(dateStr),
+    get firstName() { return memberFirstName_; },
     coachNote: shared.workoutNotes ? shared.workoutNotes[workoutName] : "",
     // Warn (never display mid-workout) if finishing this would replace a session already in the sheet.
     alreadyLoggedCount: draft ? 0 : existingLogCount(setRows, setCol, clientSlug, workoutName, dateStr),
@@ -3686,6 +3896,7 @@ function renderWorkout(shared, workoutName, exercises, opts) {
       schema: DRAFT_SCHEMA,
       clientSlug, workoutName, date: dateStr, sets, notes,
       gym: ctx.gym,
+      startedAt: ctx.startedAt,
       rev: (previous ? previous.rev || 0 : 0) + 1,
       pending: sets.length > 0,
       updatedAt: Date.now(),
@@ -3718,6 +3929,9 @@ function renderWorkout(shared, workoutName, exercises, opts) {
     if (weightInput.value.trim() === "") weightInput.value = formatWeight(values.weight);
     if (repsInput.value.trim() === "") repsInput.value = String(values.reps);
     refreshRowState(row);
+    row.classList.add("workout__set--just-saved");
+    setTimeout(() => row.classList.remove("workout__set--just-saved"), 500);
+    if (navigator.vibrate) navigator.vibrate(12);
     const before = readDraft(key);
     const after = ctx.persist();
     if (!before || !after || after.rev !== before.rev) els.done.hidden = true; // changed since it was logged — needs logging again
@@ -3760,11 +3974,16 @@ function renderWorkout(shared, workoutName, exercises, opts) {
   if (oldHead) oldHead.remove();
   document.querySelector(".card__top").insertAdjacentElement("afterend", headWrap);
 
+  // Coming back to one that's part-way through: the clock carries on.
+  const carriedOn = draft && draft.pending && draft.startedAt && Date.now() - draft.startedAt < 4 * 3600000;
+  ctx.startedAt = carriedOn ? draft.startedAt : Date.now();
   if (isToday && !coachMode) {
-    startWorkoutTimer(ctx.timerValueEl);
+    startWorkoutTimer(ctx.timerValueEl, Date.now() - ctx.startedAt);
   } else {
     stopWorkoutTimer();
   }
+  rememberOpenWorkout_(workoutName);
+  document.body.classList.add("is-training");
 
   renderCurrentView(ctx, takeTypedTrip_(key));
   // Their first workout ever: ask where they are before the first set.
@@ -4006,8 +4225,10 @@ async function saveSimpleSession_(shared, workoutName, sets, notes) {
   }
 }
 
+let memberFirstName_ = ""; // from the CRM, once it's loaded
+
 function elseFirstName_() {
-  return (coachClientName || memberId || "").split(/\s+/)[0] || "there";
+  return (coachClientName || memberFirstName_ || "").split(/\s+/)[0] || "there";
 }
 
 function paceText_(distanceKm, totalSeconds) {
@@ -4300,16 +4521,16 @@ function showRunWalkDone_(kind, distanceKm, totalSeconds) {
   head.className = "workout__review-head";
   head.innerHTML =
     `<div class="workout__review-tick">${CHECK_CIRCLE_SVG}</div>` +
-    `<p class="workout__review-title">${kind === "Walk" ? "WALK SAVED" : "RUN SAVED"}</p>` +
+    `<p class="workout__review-title">${kind === "Walk" ? "Walk saved" : "Run saved"}</p>` +
     `<p class="workout__review-sub">Nice work, ${libEscApp_(elseFirstName_())}.</p>`;
   wrap.appendChild(head);
 
   const tiles = document.createElement("div");
   tiles.className = "workout__review-tiles";
   tiles.innerHTML = [
-    ["DISTANCE", `${distanceKm.toFixed(1)} km`],
-    ["TIME", formatElapsed(totalSeconds * 1000)],
-    ["PACE", paceText_(distanceKm, totalSeconds)],
+    ["Distance", `${distanceKm.toFixed(1)} km`],
+    ["Time", formatElapsed(totalSeconds * 1000)],
+    ["Pace", paceText_(distanceKm, totalSeconds)],
   ].map(([lab, val]) => `<div class="workout__review-tile"><span class="workout__review-tile-label">${lab}</span><span class="workout__review-tile-value">${val}</span></div>`).join("");
   wrap.appendChild(tiles);
 
@@ -4513,14 +4734,14 @@ function showBoxingDone_(exerciseName, rounds, workSeconds) {
   head.className = "workout__review-head";
   head.innerHTML =
     `<div class="workout__review-tick">${CHECK_CIRCLE_SVG}</div>` +
-    `<p class="workout__review-title">BOXING DONE</p>` +
+    `<p class="workout__review-title">Boxing done</p>` +
     `<p class="workout__review-sub">Nice work, ${libEscApp_(elseFirstName_())}.</p>`;
   wrap.appendChild(head);
 
   const tiles = document.createElement("div");
   tiles.className = "workout__review-tiles";
   const minutes = Math.round(((rounds * workSeconds) / 60) * 10) / 10;
-  tiles.innerHTML = [["ROUNDS", String(rounds)], ["MINUTES", String(minutes)]]
+  tiles.innerHTML = [["Rounds", String(rounds)], ["Minutes", String(minutes)]]
     .map(([lab, val]) => `<div class="workout__review-tile"><span class="workout__review-tile-label">${lab}</span><span class="workout__review-tile-value">${val}</span></div>`).join("");
   wrap.appendChild(tiles);
 
@@ -4547,6 +4768,41 @@ function showBoxingDone_(exerciseName, rounds, workSeconds) {
   showElseOverlay_(wrap, { hideClose: true });
 }
 
+/**
+ * Opens a workout by name: an assigned one, or one they made up today (its
+ * sets are in the draft). From inside it, "back" returns to the list, so it's
+ * easy to switch if they tapped the wrong one. False if there's no such thing.
+ */
+function openNamedWorkout_(shared, name) {
+  const match = shared.workoutNames.find((n) => n.toLowerCase() === name.toLowerCase());
+  let exercises = match ? shared.workoutGroups[match] : null;
+  let opts;
+  if (!match) {
+    const draft = readDraft(draftKey(shared.clientSlug, name, shared.date));
+    if (!draft || !draft.sets.length) return false;
+    opts = { isCustom: true };
+    exercises = [];
+    // A boxing session of their own: put the round block back.
+    if (draft.sets.every((s) => s.type === "round")) {
+      exercises = [{
+        workoutName: name, name: draft.sets[0].exercise, sets: Math.max(...draft.sets.map((s) => s.setNumber)), reps: "",
+        order: 0, workoutOrder: NaN, note: "", workoutNote: "", superset: false, supersetRest: NaN,
+        blockType: "Rounds", workSeconds: draft.sets[0].duration || 120, restSeconds: 60, combos: [], runBy: "Client", easierOption: false,
+      }];
+    }
+  }
+  els.picker.hidden = true;
+  els.backLink.href = "#";
+  els.backLink.onclick = (event) => {
+    event.preventDefault();
+    showPicker(shared);
+    window.scrollTo(0, 0);
+  };
+  renderWorkout(shared, match || name, exercises, opts);
+  window.scrollTo(0, 0);
+  return true;
+}
+
 function showPicker(shared) {
   const { workoutGroups, workoutNames } = shared;
   if (shared.currentCtx) shared.currentCtx.dead = true;
@@ -4559,6 +4815,8 @@ function showPicker(shared) {
   stopWorkoutTimer();
   stopRestTimer();
   GymPicker.close();
+  rememberOpenWorkout_(null);
+  document.body.classList.remove("is-training");
   const oldHead = document.querySelector(".workout__head");
   if (oldHead) oldHead.remove();
   els.pageTag.textContent = coachMode ? "Coach" : "Workout";
@@ -4574,6 +4832,18 @@ function showPicker(shared) {
   }
   els.backLink.href = homeHref();
   els.backLink.onclick = null;
+
+  const active = !coachMode && window.MaxShell ? MaxShell.activeWorkout(shared.clientSlug) : null;
+  if (active) {
+    const resume = document.createElement("button");
+    resume.type = "button";
+    resume.className = "workout__resume";
+    resume.innerHTML = `<span class="workout__resume-text"><b></b><small></small></span><span>Resume</span>${MaxSvg("arrow-right", 20)}`;
+    resume.querySelector("b").textContent = `${active.name} in progress`;
+    resume.querySelector("small").textContent = `${active.sets} set${active.sets === 1 ? "" : "s"} logged, not finished yet`;
+    resume.addEventListener("click", () => openNamedWorkout_(shared, active.name));
+    els.pickerList.appendChild(resume);
+  }
 
   // Scheduled-for-today first (builder order kept inside each group).
   const today = shared.todayWorkouts || new Set();
@@ -4605,18 +4875,7 @@ function showPicker(shared) {
     chev.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>';
     button.appendChild(chev);
 
-    button.addEventListener("click", () => {
-      els.picker.hidden = true;
-      // From inside a specific workout, "back" returns to this picker
-      // rather than straight to the card — easy to switch if they tapped
-      // the wrong day.
-      els.backLink.href = "#";
-      els.backLink.onclick = (event) => {
-        event.preventDefault();
-        showPicker(shared);
-      };
-      renderWorkout(shared, name, workoutGroups[name]);
-    });
+    button.addEventListener("click", () => openNamedWorkout_(shared, name));
 
     els.pickerList.appendChild(button);
   }
@@ -4625,6 +4884,7 @@ function showPicker(shared) {
 }
 
 async function init() {
+  document.querySelectorAll("[data-icon]").forEach((el) => { el.innerHTML = MaxSvg(el.dataset.icon, el.classList.contains("workout__rest-icon") ? 30 : 22); });
   if (!memberId) {
     showStatus("Open this from your membership card.", true);
     return;
@@ -4633,6 +4893,7 @@ async function init() {
   els.backLink.href = homeHref();
   els.historyLink.href = `calendar.html?id=${encodeURIComponent(memberId)}`;
   els.progressLink.href = `progress.html?id=${encodeURIComponent(memberId)}`;
+  document.getElementById("libraryLink").href = `library.html?id=${encodeURIComponent(memberId)}`;
   const clientSlug = slugify(memberId);
 
   let workoutGroups;
@@ -4752,16 +5013,31 @@ async function init() {
     workoutGroups, workoutNames, todayWorkouts,
     date: sydneyDateStr(), current: null, currentCtx: null, currentView: readViewPref_(),
   };
+  openShared_ = shared;
   if (coachMode) document.querySelector(".card__top").insertAdjacentElement("afterend", buildCoachBanner(coachClientName || memberId));
+  // Their first name, for "Nice work, Sam." Never holds anything up.
+  fetchSheet()
+    .then(({ rows, col }) => {
+      const mine = rows.find((r) => slugify(String(r[col.name] || "")) === clientSlug);
+      if (mine) memberFirstName_ = String(mine[col.name]).trim().split(/\s+/)[0];
+    })
+    .catch(() => {});
 
   // Sent here for one particular workout (the check-in page's buttons): open
   // it straight away. The back arrow already points home, so it returns to
   // the check-in screen to pick a different one.
-  const presetKey = presetWorkoutName.toLowerCase();
-  const presetMatch = presetKey ? workoutNames.find((n) => n.toLowerCase() === presetKey) : null;
-  if (presetMatch) {
-    renderWorkout(shared, presetMatch, workoutGroups[presetMatch]);
-    return;
+  if (presetWorkoutName) {
+    if (coachMode) {
+      // From check-in: the back arrow stays pointed at the check-in screen.
+      const match = workoutNames.find((n) => n.toLowerCase() === presetWorkoutName.toLowerCase());
+      if (match) {
+        renderWorkout(shared, match, workoutGroups[match]);
+        return;
+      }
+    } else {
+      showPicker(shared); // so the list is there to go back to
+      if (openNamedWorkout_(shared, new URLSearchParams(window.location.search).get("workout") || presetWorkoutName)) return;
+    }
   }
 
   // Always the picker now (2026-11-08), even for a client with exactly one
@@ -4770,6 +5046,12 @@ async function init() {
   // exactly the clients who only have one program.
   showPicker(shared);
 }
+
+// A refresh, or the phone dropping the page in the background: numbers typed but not ticked come back too.
+let openShared_ = null;
+window.addEventListener("pagehide", () => {
+  if (openShared_ && openShared_.currentCtx && !openShared_.currentCtx.dead) stashTyped_(openShared_.currentCtx);
+});
 
 // The version number used to be printed at the bottom of the page; clients don't need it, so it's hidden (APP_VERSION stays for debugging).
 

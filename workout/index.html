@@ -11,11 +11,14 @@
 
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;500;600;700;800;900&family=Barlow:wght@400;500;600;700&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="../card/styles.css?v=20261116a" />
-<link rel="stylesheet" href="styles.css?v=20261210a" />
-<link rel="stylesheet" href="exercise-picker.css?v=20261107b" />
-<link rel="stylesheet" href="mixitup.css?v=20261114a" />
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+<script src="../card/theme.js?v=20261210c"></script>
+<link rel="stylesheet" href="../card/styles.css?v=20261210c" />
+<link rel="stylesheet" href="styles.css?v=20261210c" />
+<link rel="stylesheet" href="exercise-picker.css?v=20261210c" />
+<link rel="stylesheet" href="mixitup.css?v=20261210c" />
+<link rel="stylesheet" href="../card/ds.css?v=20261210c" />
+<link rel="stylesheet" href="active.css?v=20261210c" />
 </head>
 <body>
 
@@ -42,38 +45,43 @@
   </div>
 
   <div class="workout__history-row">
-    <a class="workout__history-btn" id="progressLink" href="progress.html">
-      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 17 9 11 13 15 21 7"/><polyline points="14 7 21 7 21 14"/></svg>
-      <span>Strength Progress</span>
+    <a class="workout__history-btn" id="libraryLink" href="library.html">
+      <span data-icon="book-open"></span><span>Exercise library</span><span data-icon="chevron-right"></span>
     </a>
     <a class="workout__history-btn" id="historyLink" href="calendar.html">
-      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
-      <span>Previous Sessions</span>
+      <span data-icon="history"></span><span>Session history</span><span data-icon="chevron-right"></span>
+    </a>
+    <a class="workout__history-btn" id="progressLink" href="progress.html">
+      <span data-icon="trending-up"></span><span>Strength progress</span><span data-icon="chevron-right"></span>
     </a>
   </div>
 </main>
 
 <div class="workout__rest" id="restTimer" hidden>
-  <svg class="workout__rest-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2.5h4M12 2.5v3"/><circle cx="12" cy="14" r="8.5"/><path d="M12 14V9.5M12 14l3.5 2"/></svg>
+  <span class="workout__rest-icon" data-icon="timer"></span>
   <div class="workout__rest-mid">
-    <span class="workout__rest-label" id="restLabel">Rest</span>
-    <span class="workout__rest-value" id="restValue">1:30</span>
+    <span class="workout__rest-label" id="restLabel">Rest timer</span>
+    <span class="workout__rest-value num" id="restValue">01:30</span>
   </div>
-  <button class="workout__rest-btn" id="restMinus" type="button" aria-label="15 seconds less rest">&minus;15</button>
-  <button class="workout__rest-btn" id="restPlus" type="button" aria-label="15 seconds more rest">+15</button>
-  <button class="workout__rest-btn workout__rest-btn--close" id="restClose" type="button" aria-label="Dismiss rest timer">
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l14 14M19 5L5 19"/></svg>
-  </button>
+  <span class="workout__rest-target" id="restTarget">90 sec target</span>
+  <div class="workout__rest-controls">
+    <button class="workout__rest-btn" id="restMinus" type="button" aria-label="15 seconds less rest">&minus;15</button>
+    <button class="workout__rest-btn" id="restPlus" type="button" aria-label="15 seconds more rest">+15</button>
+    <button class="workout__rest-btn" id="restPause" type="button" aria-label="Pause rest timer"></button>
+    <button class="workout__rest-btn" id="restReset" type="button" aria-label="Restart rest timer" data-icon="rotate-ccw"></button>
+    <button class="workout__rest-btn workout__rest-btn--close" id="restClose" type="button" aria-label="Dismiss rest timer" data-icon="x"></button>
+  </div>
 </div>
 
 <div class="status" id="status" hidden></div>
 
 <script src="../card/sheet.js?v=20261210a"></script>
 <script src="../card/muscle-map.js?v=20261107b"></script>
-<script src="../card/bottom-nav.js?v=20261116a"></script>
+<script src="../card/icons.js?v=20261210c"></script>
+<script src="../card/bottom-nav.js?v=20261210c"></script>
 <script src="exercise-picker.js?v=20261107b"></script>
 <script src="gym.js?v=20261210a"></script>
 <script src="mixitup.js?v=20261210a"></script>
-<script src="app.js?v=20261210a"></script>
+<script src="app.js?v=20261210c"></script>
 </body>
 </html>

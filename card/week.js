@@ -216,25 +216,33 @@ const WeekCard = (function () {
   }
 
   /**
-   * The two home tiles side by side (2026-11-16): "Last week" and "Monthly
-   * goal". Last week is left out entirely when nothing was logged (no
-   * shaming); the goal tile then takes the full width. The shopping list is
-   * a slim row underneath, only while something's left to buy.
+   * "Your performance" on Home (MaxFit 2.0): this week's volume and personal
+   * bests, then the monthly goal, then the shopping list while there's
+   * something to buy. Nothing logged this week or last: no performance block
+   * (no shaming). The volume only gets compared when it's gone UP.
    */
   function paint() {
     if (!mount) return;
     const tiles = [];
-    const r = MacroCore.weekRecap(sets, lastMonday());
-    if (r.sets) {
-      const cmp = MacroCore.weightComparison(r.totalKg);
-      const sub = [cmp ? "\u2248 " + cmp.text.replace(/^about /, "") : plural(r.workouts, "workout")];
-      if (r.bests.length) sub.push(plural(r.bests.length, "new best"));
-      tiles.push(
-        `<button class="week-tile" type="button" data-open="recap">` +
-          `<span class="week-tile__label">Last week</span>` +
-          `<span class="week-tile__big">${MacroCore.thousands(r.totalKg)} kg</span>` +
-          `<span class="week-tile__sub">${esc(sub.join(" \u00b7 "))}</span></button>`
-      );
+    const now = MacroCore.weekRecap(sets, MacroCore.mondayOf(today));
+    const last = MacroCore.weekRecap(sets, lastMonday());
+    let perf = "";
+    if (now.sets || last.sets) {
+      const up = last.totalKg > 0 && now.totalKg > last.totalKg ? Math.round((now.totalKg / last.totalKg - 1) * 100) : 0;
+      const volumeNote = up > 0
+        ? `<span class="stat__note stat__note--up">\u25b2 +${up}% on last week</span>`
+        : `<span class="stat__note">${last.totalKg ? `Last week ${MacroCore.thousands(last.totalKg)} kg` : plural(now.workouts, "workout") + " so far"}</span>`;
+      const bestNote = now.bests.length ? "This week" : last.bests.length ? `${last.bests.length} last week` : "This week";
+      const open = last.sets ? "recap" : "progress";
+      perf =
+        `<div class="section-head"><h2>Your performance</h2><a href="../workout/progress.html?id=${encodeURIComponent(slug)}">Progress ${typeof MaxSvg === "function" ? MaxSvg("chevron-right", 18) : ""}</a></div>` +
+        `<button class="week-tile stat" type="button" data-open="${open}">` +
+          `<span class="stat__label">${typeof MaxSvg === "function" ? MaxSvg("dumbbell", 20) : ""}Weekly volume</span>` +
+          `<span class="stat__value">${MacroCore.thousands(now.totalKg)}<small>kg</small></span>${volumeNote}</button>` +
+        `<button class="week-tile stat" type="button" data-open="${open}">` +
+          `<span class="stat__label">${typeof MaxSvg === "function" ? MaxSvg("trophy", 20) : ""}Personal bests</span>` +
+          `<span class="stat__value">${now.bests.length}</span>` +
+          `<span class="stat__note${now.bests.length ? " stat__note--up" : ""}">${bestNote}</span></button>`;
     }
     const g = activeGoal();
     if (g) {
@@ -261,9 +269,7 @@ const WeekCard = (function () {
           `<span class="week-tile__sub">Tap to choose</span></button>`
       );
     }
-    // A tile on its own spans the whole row.
-    if (tiles.length === 1) tiles[0] = tiles[0].replace('class="week-tile', 'class="week-tile week-tile--wide');
-    let html = tiles.join("");
+    let html = perf + tiles.join("");
     if (toBuy > 0 && typeof MealPlan !== "undefined") {
       html +=
         `<button class="week-tile week-tile--shop" type="button" data-open="shopping">` +
@@ -349,7 +355,7 @@ const WeekCard = (function () {
     }
     const cardio = cardioLine_(r.weekStart, r.weekEnd);
     html +=
-      `<div class="week-card"><h3 class="week-h">${MaxIcon("check")}You showed up</h3><div class="week-stats${green ? "" : " week-stats--two"}">` +
+      `<div class="week-card"><h3 class="week-h">${MaxIcon("circle-check")}You showed up</h3><div class="week-stats${green ? "" : " week-stats--two"}">` +
       `<div><div class="week-stat__num">${r.workouts}</div><div class="week-stat__label">${r.workouts === 1 ? "workout" : "workouts"}</div></div>` +
       `<div><div class="week-stat__num">${r.sets}</div><div class="week-stat__label">sets</div></div>` +
       (green ? `<div><div class="week-stat__num">${green.greenDays}</div><div class="week-stat__label">green ${green.greenDays === 1 ? "day" : "days"}</div></div>` : "") +
@@ -698,6 +704,7 @@ const WeekCard = (function () {
         const b = e.target.closest("[data-open]");
         if (!b) return;
         if (b.dataset.open === "recap") openRecap();
+        else if (b.dataset.open === "progress") window.location.href = `../workout/progress.html?id=${encodeURIComponent(slug)}`;
         else if (b.dataset.open === "goal") openGoal();
         else if (b.dataset.open === "shopping") {
           MealPlan.openList({

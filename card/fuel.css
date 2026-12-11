@@ -1,0 +1,521 @@
+/* ==========================================================================
+   Fuel (MaxFit 2.0): the screen itself. The sheets it opens (log food, search,
+   confirm, progress, settings, plans) are still styled in card/macros.css.
+   Tokens and shared pieces are in card/ds.css.
+   ========================================================================== */
+
+/* the old per-plan glows and spinning borders round the whole screen */
+html[data-theme] #panelFuel,
+html[data-theme] #panelFuel[data-fuel-tier] {
+  background: none;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+  animation: none;
+}
+
+html[data-theme] #panelFuel::before,
+html[data-theme] #panelFuel::after {
+  content: none;
+}
+
+html[data-theme] body.is-fuel main.card {
+  padding: var(--s4) var(--s4) var(--s5);
+}
+
+html[data-theme] #panelFuel .fx {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  margin: 0;
+}
+
+html[data-theme] body.is-fuel #panelFuel > .fuel-notice,
+html[data-theme] body.is-fuel #panelFuel > .fuel-loading {
+  margin: var(--s4) 0 0;
+}
+
+/* ---------- title and week ---------- */
+
+.fx-title {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.fx-title h1 {
+  flex: 1;
+  margin: 0;
+  font-size: 32px;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+.fx-datebtn {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.fx-datebtn input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.fx-datebtn:focus-within {
+  outline: 2px solid var(--red);
+  outline-offset: 2px;
+}
+
+html[data-theme] #panelFuel .fx-tier {
+  width: 48px;
+  height: 48px;
+  min-width: 48px;
+}
+
+/* the plan metals are made for a dark background */
+html[data-theme="light"] #panelFuel .fx-tier {
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: none;
+}
+
+.fx-week {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: var(--s1);
+}
+
+.fx-week__day {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  background: none;
+  border: 0;
+  font-family: var(--font-body);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.fx-week__day span {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.fx-week__day b {
+  width: 100%;
+  max-width: 46px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.fx-week__day.is-today b {
+  border-color: var(--red);
+}
+
+.fx-week__day.is-on b {
+  background: var(--red);
+  border-color: var(--red);
+  color: var(--on-red);
+}
+
+.fx-week__day:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+/* ---------- calories ---------- */
+
+.fx-summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--s5);
+}
+
+.fx-ring {
+  position: relative;
+  width: 156px;
+  height: 156px;
+}
+
+.fx-ring svg {
+  width: 100%;
+  height: 100%;
+}
+
+.fx-ring circle {
+  fill: none;
+  stroke-width: 12;
+}
+
+.fx-ring__track {
+  stroke: var(--track);
+}
+
+.fx-ring__bar {
+  stroke: var(--red);
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.7s var(--ease);
+}
+
+.fx-ring__centre {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  line-height: 1.15;
+  font-size: 15px;
+  color: var(--text-2);
+}
+
+.fx-ring__num {
+  font-size: 36px;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.fx-totals {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  margin: 0;
+  padding-left: var(--s5);
+  border-left: 1px solid var(--border);
+}
+
+.fx-totals p {
+  margin: 0;
+  font-size: 15px;
+  color: var(--text-2);
+}
+
+.fx-totals > div + div {
+  padding-top: var(--s3);
+  border-top: 1px solid var(--border);
+}
+
+.fx-totals dt {
+  font-size: 15px;
+  color: var(--text-2);
+}
+
+.fx-totals dd {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 800;
+  line-height: 1.15;
+}
+
+.fx-totals dd small {
+  font-size: 16px;
+}
+
+/* ---------- macros ---------- */
+
+.fx-macros {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+}
+
+.fx-macro {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  gap: 6px var(--s3);
+  align-items: center;
+}
+
+.fx-macro__icon {
+  grid-row: span 2;
+  display: flex;
+  justify-content: center;
+}
+
+.fx-macro--p .fx-macro__icon { color: var(--red-text); }
+.fx-macro--c .fx-macro__icon { color: var(--carbs); }
+.fx-macro--f .fx-macro__icon { color: var(--fat); }
+.fx-macro--c .bar > span { background: var(--carbs); }
+.fx-macro--f .bar > span { background: var(--fat); }
+
+.fx-macro__row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s2);
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.fx-macro__row .num {
+  font-weight: 500;
+  color: var(--text-2);
+}
+
+.fx-macro__row .num b {
+  color: var(--text);
+}
+
+.fx-over {
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+/* ---------- diary ---------- */
+
+.fx-meals {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.fx-diary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  margin-top: var(--s2);
+}
+
+.fx-diary-head h2 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 800;
+}
+
+.fx-daynav {
+  display: flex;
+  align-items: center;
+  font-size: 15px;
+  color: var(--text-2);
+}
+
+.fx-daynav button {
+  width: 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.fx-daynav button:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.fx-meal {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  width: 100%;
+  min-height: 68px;
+  padding: var(--s2) var(--s3);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  font-family: var(--font-body);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.fx-meal:active {
+  background: var(--surface-2);
+}
+
+.fx-meal__icon {
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface-2);
+  border-radius: 10px;
+  color: var(--red-text);
+}
+
+.fx-meal--empty .fx-meal__icon {
+  color: var(--text-2);
+}
+
+.fx-meal__main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.fx-meal__name {
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.fx-meal__time {
+  font-weight: 500;
+  color: var(--text-2);
+}
+
+.fx-meal__foods {
+  font-size: 14px;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fx-meal__kcal {
+  font-size: 19px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.fx-meal__kcal small {
+  margin-left: 4px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.fx-meal__go {
+  display: flex;
+  color: var(--text-2);
+}
+
+/* ---------- log food: stays in reach above the nav ---------- */
+
+.fx-log {
+  position: sticky;
+  bottom: calc(var(--nav-h) + env(safe-area-inset-bottom));
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  padding: var(--s2) 0;
+  background: var(--bg);
+}
+
+.fx-actions {
+  display: flex;
+  gap: var(--s2);
+}
+
+html[data-theme] #panelFuel .fx-scan {
+  flex: 1;
+  min-height: 56px;
+  font-size: 19px;
+}
+
+html[data-theme] #panelFuel .fx-ask {
+  min-height: 56px;
+  padding: 0 var(--s4);
+}
+
+html[data-theme] #panelFuel .fx-caption {
+  margin: 0;
+  font-size: 14px;
+  color: var(--text-2);
+  text-align: center;
+}
+
+/* ---------- plan ahead / more ---------- */
+
+html[data-theme] #panelFuel .fx-tiles {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--s2);
+  margin: 0;
+}
+
+html[data-theme] #panelFuel .fx-tile {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  min-height: 72px;
+  padding: var(--s3);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  text-align: left;
+}
+
+html[data-theme] #panelFuel .fx-tile__icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  color: var(--text-2);
+}
+
+html[data-theme] #panelFuel .fx-tile__title {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+html[data-theme] #panelFuel .fx-tile__sub {
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+.fx-skel-num {
+  width: 72px;
+  height: 36px;
+}
+
+.fx-skel-line {
+  display: block;
+  width: 100%;
+  max-width: 140px;
+  height: 18px;
+}
+
+@media (max-width: 374px) {
+  .fx-summary {
+    gap: var(--s3);
+    padding: var(--s3);
+  }
+  .fx-ring {
+    width: 130px;
+    height: 130px;
+  }
+  .fx-ring__num {
+    font-size: 30px;
+  }
+  .fx-totals {
+    padding-left: var(--s3);
+  }
+  .fx-totals dd {
+    font-size: 21px;
+  }
+}

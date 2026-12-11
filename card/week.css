@@ -108,7 +108,7 @@
   height: 8px;
   margin: 6px 0 2px;
   border-radius: 4px;
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(var(--ink), 0.1);
   overflow: hidden;
 }
 
@@ -305,7 +305,7 @@ body.week-sheet-open {
 .week-row__track {
   height: 8px;
   border-radius: 4px;
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(var(--ink), 0.08);
   overflow: hidden;
 }
 
@@ -428,7 +428,7 @@ body.week-sheet-open {
   flex: 1;
   height: 5px;
   border-radius: 3px;
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(var(--ink), 0.12);
 }
 
 .week-steps span.on {
@@ -551,7 +551,7 @@ body.week-sheet-open {
   font-weight: 700;
   text-transform: none;
   letter-spacing: 0;
-  color: #ffffff;
+  color: var(--white);
 }
 
 .week-input {
@@ -560,7 +560,7 @@ body.week-sheet-open {
   padding: 12px 14px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(var(--ink), 0.05);
   color: var(--white);
   font: inherit;
   font-size: 18px;
@@ -628,7 +628,7 @@ body.week-sheet-open {
 .week-error {
   margin: 0;
   font-size: 16px;
-  color: #cccccc;
+  color: var(--grey);
 }
 
 /* The coach page's goal line for each client (coach.js). */
@@ -646,7 +646,7 @@ body.week-sheet-open {
   text-transform: none;
   letter-spacing: 0;
   font-size: 14px;
-  color: #ffffff;
+  color: var(--white);
 }
 
 .coach-goal__text {

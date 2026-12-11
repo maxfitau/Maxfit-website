@@ -1,0 +1,529 @@
+/* ==========================================================================
+   Home (MaxFit 2.0). Tokens and shared pieces (.panel, .btn, .bar, .stat,
+   .eyebrow, .section-head) are in card/ds.css.
+   ========================================================================== */
+
+html[data-theme] .home {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+}
+
+html[data-theme] .home[hidden],
+html[data-theme] .home [hidden] {
+  display: none;
+}
+
+.home__head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+
+.home__date {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-2);
+}
+
+.home__name {
+  margin: 0;
+  font-size: 32px;
+  font-weight: 800;
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- today's workout, over one of MaxFit's own photos ---------- */
+
+.home__today {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.home__today::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 72%;
+  background: url("../assets/images/app/today-hero.jpg") 35% 55% / cover;
+  filter: grayscale(1) contrast(1.15) brightness(0.62);
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 75%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 75%);
+}
+
+html[data-theme="light"] .home__today::before {
+  filter: grayscale(1) contrast(1.05) brightness(1.15);
+  opacity: 0.5;
+}
+
+.home__today-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s2);
+  padding: 20px;
+}
+
+.home__today-title {
+  margin: 0;
+  max-width: 100%;
+  font-size: 32px;
+  font-weight: 800;
+  line-height: 1.1;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.home__today-title--wrap {
+  white-space: normal;
+}
+
+.home__today-line {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  min-height: 22px;
+  margin: 0;
+  font-size: 16px;
+  color: var(--grey);
+}
+
+.home__done {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  color: var(--success);
+}
+
+.home__done [data-icon] {
+  display: inline-flex;
+}
+
+.home__start {
+  min-width: 220px;
+  justify-content: space-between;
+  margin-top: var(--s3);
+}
+
+.home__start [data-icon] {
+  display: inline-flex;
+}
+
+/* ---------- link rows (coach mode, refer) ---------- */
+
+.home__coach button {
+  display: none; /* the old Coach tools pop-up; everything in it is in coach mode now */
+}
+
+.home__row {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  min-height: 56px;
+  padding: 0 var(--s4);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-weight: 700;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.home__row [data-icon] {
+  display: inline-flex;
+  color: var(--text-2);
+}
+
+.home__row [data-icon]:last-child {
+  margin-left: auto;
+}
+
+.home__block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+}
+
+.home__block .section-head {
+  margin: var(--s2) 0 0;
+  min-height: 32px;
+}
+
+.home__block .section-head a {
+  margin: -6px 0;
+}
+
+/* ---------- nutrition ---------- */
+
+.home-fuel {
+  display: grid;
+  grid-template-columns: 124px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--s4);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.home-fuel--empty {
+  grid-template-columns: 1fr auto;
+}
+
+.home-fuel--empty b,
+.home-fuel--empty small {
+  display: block;
+}
+
+.home-fuel--empty small {
+  font-size: 15px;
+  color: var(--text-2);
+}
+
+.home-ring {
+  position: relative;
+  width: 124px;
+  height: 124px;
+}
+
+.home-ring svg {
+  width: 100%;
+  height: 100%;
+}
+
+.home-ring circle {
+  fill: none;
+  stroke-width: 9;
+}
+
+.home-ring__track {
+  stroke: var(--track);
+}
+
+.home-ring__bar {
+  stroke: var(--red);
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.7s var(--ease);
+}
+
+.home-ring__text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  line-height: 1.15;
+}
+
+.home-ring__text b {
+  font-size: 26px;
+  font-weight: 800;
+}
+
+.home-ring__text small {
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+.home-macros {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  min-width: 0;
+}
+
+.home-macro {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.home-macro__row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s2);
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.home-macro__row .num {
+  font-weight: 500;
+  color: var(--text-2);
+}
+
+.home-macro__row .num b {
+  color: var(--text);
+}
+
+.home-macro__bar {
+  height: 6px;
+}
+
+.home-macro__bar--c > span {
+  background: var(--carbs);
+}
+
+.home-macro__bar--f > span {
+  background: var(--fat);
+}
+
+@media (max-width: 360px) {
+  .home-fuel {
+    grid-template-columns: 104px minmax(0, 1fr);
+    gap: var(--s3);
+    padding: var(--s3);
+  }
+  .home-ring {
+    width: 104px;
+    height: 104px;
+  }
+  .home-ring__text b {
+    font-size: 22px;
+  }
+}
+
+/* ---------- performance, goal, shopping (drawn by week.js) ---------- */
+
+html[data-theme] .week-tiles {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--s3);
+}
+
+html[data-theme] .week-tiles:empty {
+  display: none;
+}
+
+html[data-theme] .week-tiles .section-head {
+  grid-column: 1 / -1;
+  margin: var(--s2) 0 0;
+  min-height: 32px;
+}
+
+html[data-theme] .week-tiles .section-head a {
+  margin: -6px 0;
+}
+
+html[data-theme] .week-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-height: 0;
+  padding: var(--s4);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  font-family: var(--font-body);
+  color: var(--text);
+  text-align: left;
+  text-decoration: none;
+}
+
+html[data-theme] .week-tile--wide,
+html[data-theme] .week-tile--goal,
+html[data-theme] .week-tile--shop {
+  grid-column: 1 / -1;
+}
+
+html[data-theme] .week-tile--shop {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 56px;
+  padding-top: var(--s2);
+  padding-bottom: var(--s2);
+}
+
+html[data-theme] .week-tile__label {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+html[data-theme] .week-tile__goal {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+html[data-theme] .week-tile__sub {
+  font-size: 15px;
+  color: var(--text-2);
+}
+
+html[data-theme] .week-tile .week-bar {
+  width: 100%;
+  height: 8px;
+  background: var(--track);
+}
+
+/* ---------- membership ---------- */
+
+.home__sessions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s4);
+}
+
+.home__sessions[hidden] {
+  display: none;
+}
+
+#balanceRows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+}
+
+.home__balance {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s2);
+}
+
+.home__balance-num {
+  min-width: 36px;
+  font-size: 32px;
+  font-weight: 800;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.home__balance-num--word {
+  font-size: 22px;
+}
+
+.home__balance-label {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--grey);
+}
+
+.home__loyalty {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+html[data-theme] .home .card__loyalty-bar {
+  display: flex;
+  gap: 5px;
+}
+
+html[data-theme] .home .card__loyalty-peg {
+  flex: 1;
+  height: 8px;
+  border: 0;
+  border-radius: 2px;
+  background: var(--track);
+  box-shadow: none;
+  transform: skewX(-24deg);
+}
+
+html[data-theme] .home .card__loyalty-peg--filled {
+  background: var(--red);
+}
+
+html[data-theme] .home .card__loyalty-peg--next {
+  background: var(--red-soft);
+  box-shadow: inset 0 0 0 1px var(--red);
+}
+
+.home__loyalty-text {
+  margin: 0;
+  font-size: 15px;
+  color: var(--text-2);
+}
+
+.home__next {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding-top: var(--s4);
+  border-top: 1px solid var(--border);
+}
+
+.home__next-text {
+  display: flex;
+  flex-direction: column;
+}
+
+.home__next-label {
+  font-size: 15px;
+  color: var(--text-2);
+}
+
+.home__next-when {
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.home__book {
+  min-height: 48px;
+}
+
+.home .become {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+}
+
+.home .become__text {
+  margin: 0;
+  font-size: 17px;
+}
+
+.home .become__hint {
+  margin: 0;
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+/* Wider screens: today and nutrition side by side. */
+@media (min-width: 760px) {
+  html[data-theme] body:has(#panelCard:not([hidden])) {
+    --page-max: 920px;
+  }
+  html[data-theme] .home {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-items: start;
+    gap: var(--s4) var(--s5);
+  }
+  .home__head,
+  .home__coach {
+    grid-column: 1 / -1;
+  }
+  .home__today {
+    grid-column: 1 / -1;
+  }
+  /* training down the right; food, membership and links down the left */
+  html[data-theme] .week-tiles {
+    grid-column: 2;
+    grid-row: span 3;
+    align-content: start;
+  }
+  #homeFuel,
+  #membership,
+  #homeActions {
+    grid-column: 1;
+  }
+  .home__block .section-head,
+  html[data-theme] .week-tiles .section-head {
+    margin-top: 0;
+  }
+}

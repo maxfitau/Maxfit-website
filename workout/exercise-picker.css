@@ -42,7 +42,7 @@
 
 .exercise-picker__back:active,
 .exercise-picker__close:active {
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(var(--ink), 0.08);
   color: var(--white);
 }
 
@@ -98,7 +98,7 @@
   min-width: 0;
   border-radius: var(--radius-sm);
   border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.04);
+  background: rgba(var(--ink), 0.04);
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
@@ -215,7 +215,7 @@
   padding: 13px 14px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.03);
+  background: rgba(var(--ink), 0.03);
   font: inherit;
   color: var(--white);
   text-align: left;
@@ -329,7 +329,7 @@
   font-family: var(--font-body);
   font-size: 16px;
   font-weight: 600;
-  color: #fff;
+  color: var(--white);
 }
 
 .exercise-picker__muscle-legend {

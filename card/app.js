@@ -454,6 +454,7 @@ const DAY_ABBR = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
  */
 async function assignedWorkoutSummary_(clientSlug) {
   if (!clientSlug) return { count: 0, names: [], todayName: null, counts: {} };
+  let restDay = false;
   try {
     const { rows, col } = await fetchWorkoutExercises();
     if (col.client < 0) return { count: 0, names: [], todayName: null, counts: {} };
@@ -477,6 +478,8 @@ async function assignedWorkoutSummary_(clientSlug) {
         })
       );
       if (scheduledToday.length === 1) todayName = scheduledToday[0];
+      // Rest day: they have days set, and none of them is today.
+      restDay = !scheduledToday.length && mine.some((r) => String(r[col.days] || "").trim());
     }
 
     // Exercises per named workout, for the Today card's "6 exercises".
@@ -486,7 +489,7 @@ async function assignedWorkoutSummary_(clientSlug) {
       counts[name] = (counts[name] || 0) + 1;
     });
 
-    return { count: mine.length, names, todayName, counts };
+    return { count: mine.length, names, todayName, counts, restDay };
   } catch (err) {
     return { count: 0, names: [], todayName: null, counts: {} };
   }
@@ -531,14 +534,14 @@ function renderBecomeMember(data) {
 // Home screen (redesigned 2026-11-16)
 // ---------------------------------------------------------------------------
 
-/** "Monday 16 November", in Sydney time whatever the phone's own zone says. */
+/** "Thu, 10 Dec", in Sydney time whatever the phone's own zone says. */
 function sydneyDateLine_() {
   try {
     const parts = {};
-    new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Sydney", weekday: "long", day: "numeric", month: "long" })
+    new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Sydney", weekday: "short", day: "numeric", month: "short" })
       .formatToParts(new Date())
       .forEach((p) => (parts[p.type] = p.value));
-    return `${parts.weekday} ${parts.day} ${parts.month}`;
+    return `${parts.weekday}, ${parts.day} ${parts.month}`;
   } catch (err) {
     return `${DAY_NAMES[new Date().getDay()]} ${new Date().getDate()}`;
   }
@@ -563,7 +566,14 @@ function refitHeadings_() {
 window.addEventListener("resize", refitHeadings_);
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(refitHeadings_);
 
-/** Sets the Today card. `done` shows "Done today ✓" and turns the red button into an outlined one. */
+let homeFirstName_ = "there";
+
+/** "Let's train, Sam." — or what fits the day. */
+function setGreeting_(lead) {
+  els.greeting.textContent = `${lead}, ${homeFirstName_}.`;
+}
+
+/** Sets the Today card. `done` shows "Done today ✓", `quiet` (done, or a rest day) turns the red button into a grey one. */
 function setToday_(opts) {
   els.todayLabel.textContent = opts.label || "Today's workout";
   els.todayTitle.textContent = opts.title;
@@ -571,10 +581,15 @@ function setToday_(opts) {
   els.todayDone.hidden = !opts.done;
   els.todayMeta.hidden = !!opts.done || !opts.meta;
   els.todayBtnText.textContent = opts.done ? "View workout" : opts.button;
+  els.todayCard.classList.toggle("home__today--done", !!opts.done);
   els.todayBtn.href = opts.href;
   els.todayBtn.target = opts.external ? "_blank" : "_self";
   els.todayBtn.rel = opts.external ? "noopener" : "";
-  els.todayBtn.classList.toggle("home__start--outline", !!opts.done);
+  const quiet = !!(opts.done || opts.quiet);
+  els.todayBtn.classList.toggle("btn--primary", !quiet);
+  els.todayBtn.classList.toggle("btn--secondary", quiet);
+  els.todayBtn.classList.toggle("home__start--outline", quiet);
+  setGreeting_(opts.greeting || (opts.done ? "Nice work" : "Let's train"));
   refitHeadings_();
 }
 
@@ -582,17 +597,39 @@ const pluralEx_ = (n) => `${n} exercise${n === 1 ? "" : "s"}`;
 
 /** The big "Today" card: which workout, how many exercises, and one button into it. */
 async function renderToday_(data, workoutSummary) {
-  const { count: assignedCount, names: workoutNames, todayName, counts } = workoutSummary;
+  const { count: assignedCount, names: workoutNames, todayName, counts, restDay } = workoutSummary;
+  const href = `../workout/?id=${encodeURIComponent(data.clientSlug)}`;
+  const named = (name) => `${href}&workout=${encodeURIComponent(name)}`;
+
+  // Part-way through one: that comes before anything else.
+  const active = window.MaxShell ? MaxShell.activeWorkout(data.clientSlug) : null;
+  if (active) {
+    setToday_({
+      label: "In progress",
+      title: active.name,
+      meta: `${active.sets} set${active.sets === 1 ? "" : "s"} logged, not finished yet`,
+      button: "Resume workout",
+      href: named(active.name),
+      greeting: "Keep going",
+    });
+    return;
+  }
+
   if (assignedCount > 0) {
-    const href = `../workout/?id=${encodeURIComponent(data.clientSlug)}`;
+    const done = workoutDoneToday();
+    // Their program has set days and today isn't one of them.
+    if (restDay && !done) {
+      setToday_({ label: "Today", title: "Rest day", meta: "Nothing scheduled. You can still train.", button: "See workouts", href, quiet: true, greeting: "Hi" });
+      return;
+    }
     const pick = workoutNames.length > 1 && !todayName;
     if (pick) {
-      setToday_({ title: "Pick today's workout", button: "Choose workout", href });
+      setToday_({ title: "Pick today's workout", meta: `${workoutNames.length} workouts in your program`, button: "Choose workout", href, done });
       return;
     }
     const name = workoutNames.length === 1 ? workoutNames[0] : todayName;
     const n = name ? counts[name] || assignedCount : assignedCount;
-    setToday_({ title: name || "Your workout", meta: pluralEx_(n), button: "Start workout", href, done: workoutDoneToday() });
+    setToday_({ title: name || "Your workout", meta: pluralEx_(n), button: done ? "View workout" : "Start workout", href: name && !done ? named(name) : href, done });
     return;
   }
 
@@ -604,6 +641,10 @@ async function renderToday_(data, workoutSummary) {
   }
 
   const next = findNextGroupSession(data.classLabel);
+  if (!next) {
+    setToday_({ label: "Your training", title: "No workout assigned yet", meta: "Log your own, or ask Max for a program.", button: "Start a workout", href, greeting: "Hi" });
+    return;
+  }
   const when = next
     ? `${next.when.getDate() === new Date().getDate() && next.when.getMonth() === new Date().getMonth() ? "Today" : DAY_SHORT[next.when.getDay()]} ${next.when
         .toLocaleTimeString("en-AU", { hour: "numeric", minute: "2-digit", hour12: true })
@@ -719,7 +760,8 @@ async function loadNextBooking_(data) {
 }
 
 async function render(data, workoutSummary) {
-  els.greeting.textContent = `Hi ${String(data.memberName || "").trim().split(/\s+/)[0] || "there"}`;
+  homeFirstName_ = String(data.memberName || "").trim().split(/\s+/)[0] || "there";
+  setGreeting_("Hi");
   els.dateLine.textContent = sydneyDateLine_();
   renderBalances_(data);
   renderQR(data.checkInUrl); // not shown on the card any more, kept ready for when the QR comes back
@@ -749,7 +791,6 @@ async function render(data, workoutSummary) {
     // "Coach Tools" (2026-10-13) — Max's own card only, never a client's.
     if (data.clientSlug === "maxfrench") {
       els.coachRow.hidden = false;
-      els.coachToolsTile.hidden = false;
       els.clientsTile.hidden = false;
     }
   }

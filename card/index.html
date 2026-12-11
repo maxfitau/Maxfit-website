@@ -39,12 +39,16 @@
 <!-- The card's real data comes from these two origins (sheet.js, macros-api.js) — warm up the connection early so the first fetch isn't stuck doing DNS/TLS on top of the round-trip. -->
 <link rel="preconnect" href="https://docs.google.com" />
 <link rel="preconnect" href="https://script.google.com" />
-<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700;800&family=Barlow:wght@400;500;600;700&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="styles.css?v=20261116a" />
-<link rel="stylesheet" href="macros.css?v=20261124a" />
-<link rel="stylesheet" href="week.css?v=20261210a" />
-<link rel="stylesheet" href="mealplan.css?v=20261029a" />
-<link rel="stylesheet" href="tour.css?v=20261026b" />
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+<script src="theme.js?v=20261210c"></script>
+<link rel="stylesheet" href="styles.css?v=20261210c" />
+<link rel="stylesheet" href="macros.css?v=20261210c" />
+<link rel="stylesheet" href="week.css?v=20261210c" />
+<link rel="stylesheet" href="mealplan.css?v=20261210c" />
+<link rel="stylesheet" href="tour.css?v=20261210c" />
+<link rel="stylesheet" href="ds.css?v=20261210c" />
+<link rel="stylesheet" href="home.css?v=20261210c" />
+<link rel="stylesheet" href="fuel.css?v=20261211a" />
 </head>
 <body>
 
@@ -62,75 +66,71 @@
 </div>
 
 <main class="card" id="card">
-  <!-- Home screen (redesigned 2026-11-16): header, Today card, Sessions card, two tiles, three small buttons. All drawn by app.js and week.js. -->
+  <!-- Home (MaxFit 2.0): greeting, today's workout, nutrition, performance, membership. Drawn by app.js, home.js and week.js; styled in home.css. -->
   <div class="card__panel home" id="panelCard" aria-label="Home">
     <header class="home__head">
-      <div class="home__hello">
-        <h1 class="home__name" id="homeGreeting">Hi</h1>
-        <p class="home__date" id="homeDate"></p>
-      </div>
-      <img class="home__logo" src="../assets/images/maxfit-logo.png" alt="MaxFit" />
+      <p class="home__date u-caps" id="homeDate"></p>
+      <h1 class="home__name" id="homeGreeting">Hi</h1>
     </header>
 
-    <section class="home__panel home__today" id="todayCard" aria-label="Today's workout">
-      <p class="home__label" id="todayLabel">Today's workout</p>
-      <div class="home__today-row">
+    <section class="home__today" id="todayCard" aria-label="Today's workout">
+      <div class="home__today-body">
+        <p class="eyebrow u-caps" id="todayLabel">Today's workout</p>
         <h2 class="home__today-title" id="todayTitle">&nbsp;</h2>
-        <span class="home__done" id="todayDone" hidden>Done today <span aria-hidden="true">✓</span></span>
-        <span class="home__today-meta" id="todayMeta"></span>
+        <p class="home__today-line">
+          <span class="home__done" id="todayDone" hidden><span data-icon="circle-check"></span>Done today</span>
+          <span class="home__today-meta" id="todayMeta"></span>
+        </p>
+        <a class="btn btn--primary home__start" id="todayBtn" href="../workout/">
+          <span id="todayBtnText">Start workout</span>
+          <span data-icon="arrow-right"></span>
+        </a>
       </div>
-      <a class="home__start" id="todayBtn" href="../workout/">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 7 4.5z"/></svg>
-        <span id="todayBtnText">Start workout</span>
-      </a>
     </section>
 
-    <!-- Max's own card only (app.js, same conditions as the old My clients / Coach Tools tiles). -->
+    <!-- Max's own card only (app.js): the way into coach mode. -->
     <div class="home__coach" id="coachRow" hidden>
-      <a class="home__outline" id="clientsTile" href="clients.html" hidden>My clients</a>
-      <button class="home__outline" id="coachToolsTile" type="button" hidden>Coach tools</button>
+      <a class="home__row" id="clientsTile" href="coach-home.html" hidden><span data-icon="layout-dashboard"></span><span>Switch to coach mode</span><span data-icon="chevron-right"></span></a>
+      <button id="coachToolsTile" type="button" hidden>Coach tools</button>
     </div>
 
-    <section class="home__panel home__sessions" id="sessionsCard" aria-label="Your sessions">
-      <div id="balanceRows"></div>
-      <div class="home__loyalty" id="loyaltyBlock">
-        <div class="card__loyalty-bar" id="loyaltyBar"></div>
-        <p class="home__loyalty-text" id="loyaltyText"></p>
-      </div>
-      <div class="home__next" id="nextRow">
-        <div class="home__next-text">
-          <span class="home__next-label">Next session with Max</span>
-          <span class="home__next-when" id="nextWhen">None booked</span>
+    <!-- Today's food, from Fuel (home.js). -->
+    <section class="home__block" id="homeFuel" aria-label="Nutrition" hidden></section>
+
+    <!-- This week's training, monthly goal and shopping list (week.js). -->
+    <div class="week-tiles" id="weekTiles"></div>
+
+    <section class="home__block" id="membership">
+      <div class="section-head" id="sessionsHead"><h2>Membership</h2></div>
+      <div class="panel home__sessions" id="sessionsCard" aria-label="Your sessions">
+        <div id="balanceRows"></div>
+        <div class="home__loyalty" id="loyaltyBlock">
+          <div class="card__loyalty-bar" id="loyaltyBar"></div>
+          <p class="home__loyalty-text" id="loyaltyText"></p>
         </div>
-        <a class="home__book" id="bookBtn" href="book.html">Book</a>
+        <div class="home__next" id="nextRow">
+          <div class="home__next-text">
+            <span class="home__next-label">Next session with Max</span>
+            <span class="home__next-when" id="nextWhen">None booked</span>
+          </div>
+          <a class="btn btn--secondary home__book" id="bookBtn" href="book.html">Book</a>
+        </div>
+      </div>
+
+      <!-- App members only (app.js decides; clients, Max and the demo card never see it). Shown in place of the sessions card. -->
+      <div class="panel become" id="becomeBlock" hidden>
+        <p class="become__text"><b>Want to train with Max in person?</b><br>Your first session is free.</p>
+        <a class="btn btn--primary btn--block become__btn" id="becomeBtn" href="sms:+61490952388">Become a member</a>
+        <a class="btn btn--ghost btn--block become__msg" id="becomeMsg" href="sms:+61490952388">Message Max</a>
+        <p class="become__hint">Opens a text to Max on 0490 952 388. You can change the words before you send it.</p>
       </div>
     </section>
-
-    <!-- App members only (app.js decides; clients, Max and the demo card never see it). Shown in place of the sessions card. -->
-    <div class="become" id="becomeBlock" hidden>
-      <p class="become__text"><b>Want to train with Max in person?</b><br>Your first session is free.</p>
-      <a class="become__btn" id="becomeBtn" href="sms:+61490952388">Become a member</a>
-      <a class="become__msg" id="becomeMsg" href="sms:+61490952388">Message Max</a>
-      <p class="become__hint">Opens a text to Max on 0490 952 388. You can change the words before you send it.</p>
-    </div>
-
-    <!-- Last week + Monthly goal (week.js draws these). -->
-    <div class="week-tiles" id="weekTiles"></div>
 
     <!-- Shown by app.js for real members only (not the demo card). -->
     <div class="home__actions" id="homeActions" hidden>
-      <a class="home__action" id="progressLink" href="../workout/progress.html">
-        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 17 9 11 13 15 21 7"/><polyline points="14 7 21 7 21 14"/></svg>
-        <span>Progress</span>
-      </a>
-      <a class="home__action" id="referLink" href="refer.html">
-        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.25"/><path d="M3.5 20c0-3.6 2.46-6 5.5-6s5.5 2.4 5.5 6"/><path d="M18 8v6M15 11h6"/></svg>
-        <span>Refer</span>
-      </a>
-      <button class="home__action" id="replayTourLink" type="button">
-        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.6 2.25c-.75.4-1.1.9-1.1 1.75M12 17h.01"/></svg>
-        <span>Help</span>
-      </button>
+      <a class="home__row" id="referLink" href="refer.html"><span data-icon="gift"></span><span>Refer a friend</span><span data-icon="chevron-right"></span></a>
+      <a id="progressLink" href="../workout/progress.html" hidden>Progress</a>
+      <button id="replayTourLink" type="button" hidden>Help</button>
     </div>
   </div>
 
@@ -232,15 +232,17 @@
 </div>
 
 <script src="vendor/qrcode.js" defer></script>
+<!-- Icons and the app shell first: app.js asks the shell whether a workout is part-way through. -->
+<script src="icons.js?v=20261210c" defer></script>
+<script src="bottom-nav.js?v=20261210c" defer></script>
 <script src="sheet.js?v=20261210a" defer></script>
-<script src="tour.js?v=20261116a" defer></script>
-<script src="app.js?v=20261116a" defer></script>
-<script src="icons.js?v=20261119a" defer></script>
+<script src="tour.js?v=20261210c" defer></script>
+<script src="app.js?v=20261210c" defer></script>
 <script src="macros-core.js?v=20261210a" defer></script>
 <script src="macros-api.js?v=20261029a" defer></script>
-<script src="week.js?v=20261210a" defer></script>
+<script src="week.js?v=20261210c" defer></script>
+<script src="home.js?v=20261210c" defer></script>
 <script src="mealplan.js?v=20261102a" defer></script>
-<script src="macros.js?v=20261124a" defer></script>
-<script src="bottom-nav.js?v=20261116a" defer></script>
+<script src="macros.js?v=20261210c" defer></script>
 </body>
 </html>

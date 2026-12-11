@@ -58,7 +58,7 @@
   width: 7px;
   height: 7px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.18);
+  background: rgba(var(--ink), 0.18);
 }
 
 .tour__dot.is-active {
@@ -106,8 +106,8 @@
   text-align: left;
   padding: 18px 20px;
   gap: 8px;
-  background: var(--bg-card, #1c1c1c);
-  border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.14));
+  background: var(--bg-card, var(--bg-card));
+  border: 1px solid var(--glass-border, rgba(var(--ink), 0.14));
   border-radius: var(--radius, var(--radius-sm));
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
 }
@@ -118,8 +118,8 @@
   left: var(--tour-arrow-left, 50%);
   width: 14px;
   height: 14px;
-  background: var(--bg-card, #1c1c1c);
-  border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.14));
+  background: var(--bg-card, var(--bg-card));
+  border: 1px solid var(--glass-border, rgba(var(--ink), 0.14));
   transform: translateX(-50%) rotate(45deg);
 }
 
@@ -139,8 +139,8 @@
   width: 84px;
   height: 84px;
   border-radius: 999px;
-  background: var(--glass-bg, rgba(255, 255, 255, 0.06));
-  border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.12));
+  background: var(--glass-bg, rgba(var(--ink), 0.06));
+  border: 1px solid var(--glass-border, rgba(var(--ink), 0.12));
   display: flex;
   align-items: center;
   justify-content: center;

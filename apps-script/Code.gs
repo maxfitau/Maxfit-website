@@ -35,7 +35,7 @@ const GYM_ALWAYS_ = ["Home", "Park / outdoors"]; // always offered by the app; n
 // Changes whenever this file does, and is shown when you open the deployed
 // URL in a browser (see doGet) — the quick way to tell whether a redeploy
 // actually took, instead of guessing from behaviour.
-const BACKEND_VERSION = "2026-12-10a";
+const BACKEND_VERSION = "2026-12-10b";
 
 function getSheetByGid_(gid) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -843,6 +843,10 @@ function doPost(e) {
   }
   if (action === "coachBookSession") {
     return withLock_(() => handleCoachBookSession_(payload));
+  }
+  // The coach overview's upcoming sessions (staff PIN, read-only).
+  if (action === "coachUpcoming") {
+    return handleCoachUpcoming_(payload);
   }
   // The client's booking code for the check-in screen (staff PIN, read-only).
   if (action === "checkinBookingCode") {
@@ -5610,6 +5614,21 @@ function bookingUpcomingRow_(ss, isWanted) {
  * book or cancel, and the Check-in Token it's looked up by sits in the
  * public CRM. Read-only.
  */
+function handleCoachUpcoming_(payload) {
+  if (!checkPin_(payload.pin)) return jsonResponse_({ status: "unauthorized" });
+  const ss = bookingBook_();
+  if (!ss || !ss.getSheetByName(BOOKING_TABS.bookings)) return jsonResponse_({ status: "success", bookings: [] });
+  const now = bookingNow_();
+  const lastDay = Utilities.formatDate(new Date(now.ms + 14 * 86400000), TIMEZONE, "yyyy-MM-dd");
+  const bookings = bookingRows_(ss)
+    // Still to come, or on right now; the next two weeks.
+    .filter((b) => b.active && b.date <= lastDay && bookingStartMs_(b.date, b.endMin) > now.ms)
+    .sort((a, b) => (a.date === b.date ? a.startMin - b.startMin : a.date < b.date ? -1 : 1))
+    .slice(0, 20)
+    .map((b) => ({ date: b.date, start: bookingFormatMinutes_(b.startMin), minutes: b.minutes, client: b.client, slug: b.slug, type: b.type, partner: b.partner, location: b.location }));
+  return jsonResponse_({ status: "success", bookings });
+}
+
 function handleCheckinBookingCode_(payload) {
   if (!checkPin_(payload.pin)) return jsonResponse_({ status: "unauthorized" });
   const token = String(payload.token || "").trim();

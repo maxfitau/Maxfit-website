@@ -8,6 +8,22 @@ Max French runs MaxFit, a personal-training business in Inner West Sydney with *
 - **Ask Max first** before touching the marketing site: `index.html`, `styles.css`, `script.js` (and the other root-level pages: `join.*`, `checkin.*`).
 - Don't touch `workout/` or `grocery/` unless Max asks.
 
+## MaxFit 2.0 redesign (built 2026-12-10 on branch `maxfit-2`, Code.gs `2026-12-10b`, not merged, not live)
+
+Max's brief: a complete UI overhaul from two reference mockups ("Performance × Precision"). **Where this section disagrees with older ones about looks, this one wins.** Data, saving, permissions and Fuel's scope-of-practice rules are unchanged.
+
+- **Design system (`card/ds.css`, loaded LAST on every app page, with `card/theme.js` in `<head>`):** every colour is a token under `html[data-theme="dark"|"light"]`. Change colours there, never in a page stylesheet. Dark is the default; the menu offers Dark / Light / Auto (`localStorage` `maxfitTheme`). Pages without `theme.js` (marketing `index.html`, `join`, `signup`, `privacy`, `grocery`) are pixel-identical to before: don't add it to them without asking.
+- **Brand:** logo file unchanged; its lettering is white, so the app bar is near-black **in both themes**. Red `#e00000` (sampled from the logo) is for primary actions, selected states and brand marks (the slanted "/" mark). Small red *text* uses `--red-text`. Semantic `--success`, `--warning`, `--danger`; macros are protein red, carbs `--carbs` (amber), fat `--fat` (blue). One typeface, Barlow, sentence case (`ds.css` switches off the old uppercase; `.u-caps` is for small eyebrows). Icons are Lucide, inlined in `card/icons.js` (`MaxSvg("house")`).
+- **Shell (`card/bottom-nav.js`):** app bar (back, logo, menu) + bottom nav. Members: **Home / Train / Fuel / Progress**. Coach pages (`.coach-shell` or `<body data-coach>`): **Overview / Clients / Programs / Book / Fuel**. The menu holds booking, library, history, membership, refer, the tour, appearance, and (only on `maxfrench`) Coach mode. A page's own `#backLink` still does the work; the bar's arrow clicks it. The old Coach Tools pop-up is no longer opened from anywhere.
+- **Home (`home.css`, `home.js`, `app.js`, `week.js`):** greeting; Today card over `assets/images/app/today-hero.jpg` (states: in progress → Resume, scheduled, done, rest day, pick one, self-guided doc, next class, nothing assigned); today's food (only with a Fuel link on the phone, same `me` call and cache as Fuel); this week's volume and personal bests (volume only compared when it's up); monthly goal; shopping; membership.
+- **Active workout (`workout/active.css`):** header with Finish; progress by sets; each exercise has a muscle-figure picture, "plan · body part · equipment", a personal-best chip (this gym, for machines), and a Set / Previous / Weight / Reps / ✓ table; **Remove set** (never a saved one); rest timer with pause and restart; "Up next" on the folded rows. **Resume:** the open workout's name stays in `?workout=`, so a refresh returns to it with the clock running (`startedAt` in the draft) and typed numbers kept; other screens show a "… in progress" bar. The DOM class names are unchanged.
+- **Fuel (`card/fuel.css`):** "Nutrition", a Mon–Sun strip plus a date picker, remaining ring, macro bars, food diary by meal, Log food pinned above the nav. Sheets are unchanged.
+- **Progress (`workout/progress.html/js`):** 4 weeks / 3 months / 1 year; days trained, volume, records; weekly or monthly bars from zero; the per-gym strength chart; bodyweight, days on target and the goal from Fuel when this phone has the link. Nothing is shown without real data.
+- **Coach overview (`card/coach-home.html`):** needs attention (asked to train, no sessions left, 30 days), upcoming sessions, clients, recent training. New read-only PIN action **`coachUpcoming`** (next 14 days from Bookings). Without the new Code.gs that one panel says so and the rest works.
+- **Not built:** exercise substitutions (no data for it), notifications (the mockup's bell; there's nothing to notify), photo illustrations of exercises (the muscle figure is used).
+- **Tested** (headless Chrome, Google blocked, demo member and stubbed sheets): 28 backend + 83 gym + 56 new-behaviour checks, 10 coach-page checks, `macros-core` 157/157, `muscle-map` 609/609, and a contrast / 14px / 44px / sideways-scroll audit at 360px in both themes (only the thin chart columns are under 44px wide). Unthemed pages pixel-compared. **Not tested:** a real phone, the real sheets.
+- **Deploy:** merge `maxfit-2` into `main`, paste `Code.gs`, Save, run `seedGyms()` if it hasn't been, Deploy → Manage deployments → pencil → New version → Deploy, push. Cache tags `20261210c` (`workout/progress.js` and `card/fuel.css`: `20261211a`). Before/after screenshots: `../MaxFit 2.0 screenshots/`.
+
 ## Gym-based tracking (built 2026-12-10, Code.gs `2026-12-10a`, not live until Max deploys)
 
 40 kg on one gym's chest press isn't 40 kg on another's, so every logged set says which gym it was done at. No fixed gym list: clients add their own.
@@ -178,6 +194,8 @@ What changes for an exempt client, everywhere `member.scope_exempt === "Y"` / `s
 
 ## Brand rules (non-negotiable)
 
+(On the app pages, type, palette, panels and icons are now as described in "MaxFit 2.0 redesign" at the top. The logo rule and the tone rule stand.)
+
 - **Logo:** use `assets/images/maxfit-logo.png` exactly as it is. The card already references it as `../assets/images/maxfit-logo.png`. Never recreate, redraw, restyle or re-type the logo.
 - **Palette:** near-black surfaces (`--bg: #111`, card `#1c1c1c`) and MaxFit red `#E00000` (`--red`) as the **only** accent. Text is white, `#ccc` and `#999`. Borders are thin `rgba(255,255,255,.12)`.
 - **Type:** Barlow Condensed uppercase for labels and big numbers, Barlow for body text (Google Fonts, already loaded in `card/index.html`).
@@ -186,6 +204,8 @@ What changes for an exempt client, everywhere `member.scope_exempt === "Y"` / `s
 - **Tone:** supportive everywhere. No shaming, no red "failure" screens, and clients can hide calorie numbers.
 
 ## Client app readability rules (set 2026-10-27, applies to card, workout logger, muscles, Fuel)
+
+(Sizes still apply: nothing under 14px, targets 44px or more. The colour and icon bullets are replaced by "MaxFit 2.0 redesign" at the top.)
 
 - **Type:** nothing under 14px anywhere. Body text 16px or more. Small labels are sentence case at 14px (Barlow Condensed or Barlow), never tiny all-caps. Big headings and buttons may stay uppercase.
 - **Tap targets:** every button at least 48x48px, including the set logger's - and + steppers, Save set, + Add set, close buttons and the back arrow.

@@ -1,0 +1,998 @@
+/* ==========================================================================
+   Train tab and the active workout (MaxFit 2.0). Built to be used between
+   sets: big targets, one line per set, nothing decorative in the way.
+   Tokens and shared pieces are in card/ds.css.
+   ========================================================================== */
+
+html[data-theme] #workout {
+  gap: var(--s3);
+}
+
+/* ---------- Train: the workout list ---------- */
+
+html[data-theme] #workout .workout__picker {
+  gap: var(--s3);
+}
+
+html[data-theme] #workout .workout__picker-hint {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 800;
+  line-height: 1.15;
+  color: var(--text);
+  text-align: left;
+}
+
+html[data-theme] #workout .workout__picker-hint--note {
+  font-size: 17px;
+  font-weight: 500;
+  color: var(--grey);
+}
+
+html[data-theme] #workout .workout__picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+html[data-theme] #workout .workout__picker-option {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  min-height: 68px;
+  padding: var(--s3) var(--s4);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  color: var(--text);
+}
+
+html[data-theme] #workout .workout__picker-option:active {
+  background: var(--surface-2);
+}
+
+html[data-theme] #workout .workout__picker-option-name {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  font-size: 18px;
+  font-weight: 700;
+  text-align: left;
+}
+
+html[data-theme] #workout .workout__picker-option-count {
+  font-size: 15px;
+  color: var(--text-2);
+}
+
+html[data-theme] #workout .workout__picker-today {
+  padding: 2px 8px;
+  background: var(--red-soft);
+  color: var(--red-text);
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+html[data-theme] #workout .workout__picker-chev {
+  display: flex;
+  color: var(--text-2);
+}
+
+html[data-theme] #workout .workout__resume {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-height: 72px;
+  padding: var(--s3) var(--s4);
+  background: var(--red);
+  border: 0;
+  border-radius: var(--radius);
+  color: var(--on-red);
+  font: 700 16px var(--font-body);
+  text-align: left;
+  cursor: pointer;
+}
+
+html[data-theme] #workout .workout__resume-text {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+html[data-theme] #workout .workout__resume-text b {
+  font-size: 18px;
+}
+
+html[data-theme] #workout .workout__resume-text small {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+html[data-theme] #workout .workout__log-else {
+  margin-top: var(--s3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+html[data-theme] #workout .workout__log-else-label {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--text);
+}
+
+html[data-theme] #workout .workout__log-else-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+html[data-theme] #workout .workout__mix-btn {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  min-height: 68px;
+  padding: var(--s3) var(--s4) var(--s3) 28px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  text-align: left;
+}
+
+html[data-theme] #workout .workout__mix-btn::before {
+  content: "";
+  position: absolute;
+  left: var(--s4);
+  top: 18px;
+  bottom: 18px;
+  width: 5px;
+  background: var(--red);
+  transform: skewX(-18deg);
+}
+
+html[data-theme] #workout .workout__mix-title {
+  font-size: 18px;
+  font-weight: 800;
+}
+
+html[data-theme] #workout .workout__mix-sub {
+  font-size: 15px;
+  color: var(--text-2);
+}
+
+html[data-theme] #workout .workout__log-else-tiles {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--s2);
+}
+
+html[data-theme] #workout .workout__log-else-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s2);
+  min-height: 84px;
+  padding: var(--s2);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  color: var(--text);
+}
+
+html[data-theme] #workout .workout__log-else-icon {
+  color: var(--text-2);
+}
+
+html[data-theme] #workout .workout__log-else-title {
+  font-size: 15px;
+  font-weight: 700;
+  text-align: center;
+  line-height: 1.2;
+}
+
+html[data-theme] #workout .workout__history-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  margin-top: var(--s2);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 0 var(--s4);
+}
+
+html[data-theme] #workout .workout__history-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--s3);
+  width: 100%;
+  min-height: 56px;
+  padding: 0;
+  margin: 0;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+html[data-theme] #workout .workout__history-btn:last-child {
+  border-bottom: 0;
+}
+
+html[data-theme] #workout .workout__history-btn [data-icon],
+html[data-theme] #workout .workout__history-btn .icon {
+  display: flex;
+  color: var(--text-2);
+}
+
+html[data-theme] #workout .workout__history-btn [data-icon]:last-child {
+  margin-left: auto;
+}
+
+/* While a workout is open, the list's links get out of the way. */
+html[data-theme] body.is-training #workout .workout__history-row {
+  display: none;
+}
+
+/* ---------- active workout: header ---------- */
+
+html[data-theme] #workout .workout__head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+html[data-theme] #workout .workout__head[hidden] {
+  display: none;
+}
+
+html[data-theme] #workout .workout__head-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+
+html[data-theme] #workout .workout__name {
+  margin: 0;
+  min-width: 0;
+  font-size: 30px;
+  font-weight: 800;
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+}
+
+html[data-theme] #workout .workout__head-finish {
+  flex-shrink: 0;
+  min-height: 48px;
+}
+
+html[data-theme] #workout .workout__head .workout__pill--timer {
+  align-self: flex-start;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: auto;
+  min-height: 24px;
+  padding: 0;
+  background: none;
+  border: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--grey);
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-theme] #workout .workout__head .workout__pill--timer[hidden] {
+  display: none;
+}
+
+html[data-theme] #workout .workout__progress {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: var(--s1) var(--s3);
+}
+
+html[data-theme] #workout .workout__progress-bar {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--track);
+}
+
+html[data-theme] #workout .workout__progress-pct {
+  font-size: 16px;
+  font-weight: 700;
+  min-width: 40px;
+  text-align: right;
+}
+
+html[data-theme] #workout .workout__progress-text {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+html[data-theme] #workout .workout__pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  margin-top: var(--s1);
+}
+
+html[data-theme] #workout .workout__pills .workout__pill,
+html[data-theme] #workout .workout__view-btn {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  height: 48px;
+  min-height: 48px;
+  padding: 0 var(--s3);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+html[data-theme] #workout .workout__pills .workout__pill[hidden] {
+  display: none;
+}
+
+html[data-theme] #workout .workout__pills .workout__pill--changed {
+  border-color: var(--red);
+  color: var(--red-text);
+}
+
+html[data-theme] #workout .workout__view-btn {
+  margin-left: auto;
+}
+
+/* ---------- active workout: one exercise ---------- */
+
+html[data-theme] #workout .workout__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+}
+
+html[data-theme] #workout .workout__showall-labels {
+  display: none;
+}
+
+html[data-theme] #workout .workout__cl-open {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+html[data-theme] #workout .workout__exercise {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  padding: var(--s3);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+html[data-theme] #workout .workout__exercise-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s3);
+  padding: var(--s1) var(--s1) 0;
+}
+
+.workout__figure {
+  display: block;
+  flex-shrink: 0;
+  width: 68px;
+  height: 104px;
+}
+
+.workout__figure svg.muscle-figure {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  display: block;
+}
+
+.workout__figure [data-muscle] {
+  pointer-events: none;
+}
+
+html[data-theme] #workout .workout__exercise-titles {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s1);
+}
+
+html[data-theme] #workout .workout__exercise-name {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+html[data-theme] #workout a.workout__exercise-name-link {
+  color: var(--text);
+  text-decoration: underline;
+  text-decoration-color: var(--red);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 4px;
+}
+
+html[data-theme] #workout .workout__exercise-target {
+  font-size: 15px;
+  color: var(--text-2);
+}
+
+html[data-theme] #workout .workout__pb-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: var(--s1) 0 0;
+  padding: 6px 10px;
+  background: var(--red-soft);
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+html[data-theme] #workout .workout__pb-chip .icon {
+  color: var(--red-text);
+}
+
+html[data-theme] #workout .workout__exercise-tip,
+html[data-theme] #workout .workout__gym-note {
+  margin: 0;
+  padding: 0 var(--s1);
+}
+
+/* the set table */
+html[data-theme] #workout .workout__table-head,
+html[data-theme] #workout .workout__set--compact,
+html[data-theme] #workout .workout__drop {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) 80px 62px 48px;
+  align-items: center;
+  column-gap: var(--s2);
+}
+
+html[data-theme] #workout .workout__table-head {
+  padding-bottom: var(--s2);
+  border-bottom: 1px solid var(--border);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-2);
+  text-align: center;
+  white-space: nowrap;
+}
+
+html[data-theme] #workout .workout__table-head span:last-child {
+  display: flex;
+  justify-content: center;
+}
+
+html[data-theme] #workout .workout__sets {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  margin-top: calc(var(--s3) * -1);
+}
+
+html[data-theme] #workout .workout__set--compact,
+html[data-theme] #workout .workout__drop {
+  grid-template-areas: "num last kg reps tick";
+  row-gap: var(--s1);
+  padding: 7px 0;
+  margin: 0;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+}
+
+html[data-theme] #workout .workout__set--compact.workout__set--elsewhere {
+  grid-template-areas:
+    "last last last last last"
+    "num . kg reps tick";
+}
+
+html[data-theme] #workout .workout__drop {
+  grid-template-areas:
+    "last last last last last"
+    ". . kg reps tick";
+}
+
+html[data-theme] #workout .workout__set--compact .workout__set-num {
+  grid-area: num;
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface-2);
+  border-radius: 10px;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+html[data-theme] #workout .workout__set--compact .workout__set-last,
+html[data-theme] #workout .workout__drop .workout__set-last {
+  grid-area: last;
+  margin: 0;
+  font-size: 15px;
+  color: var(--grey);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-theme] #workout .workout__set--compact .workout__set-last--elsewhere {
+  white-space: normal;
+  overflow: visible;
+  text-align: left;
+}
+
+html[data-theme] #workout .workout__drop .workout__drop-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+  color: var(--red-text);
+  overflow: visible;
+}
+
+html[data-theme] #workout .workout__set--compact .workout__weight,
+html[data-theme] #workout .workout__drop .workout__weight {
+  grid-area: kg;
+}
+
+html[data-theme] #workout .workout__set--compact .workout__reps,
+html[data-theme] #workout .workout__drop .workout__reps {
+  grid-area: reps;
+}
+
+html[data-theme] #workout .workout__field {
+  min-width: 0;
+  background: none;
+  border: 0;
+  padding: 0;
+}
+
+html[data-theme] #workout .workout__set--compact .workout__weight-input,
+html[data-theme] #workout .workout__set--compact .workout__reps-input,
+html[data-theme] #workout .workout__drop .workout__weight-input,
+html[data-theme] #workout .workout__drop .workout__reps-input {
+  width: 100%;
+  height: 48px;
+  padding: 0 2px;
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  font: 700 19px var(--font-body);
+  color: var(--text);
+  text-align: center;
+}
+
+html[data-theme] #workout .workout__set input::placeholder,
+html[data-theme] #workout .workout__drop input::placeholder {
+  color: var(--text-2);
+  font-weight: 500;
+}
+
+html[data-theme] #workout .workout__set input:focus,
+html[data-theme] #workout .workout__drop input:focus {
+  outline: none;
+  border-color: var(--red);
+}
+
+html[data-theme] #workout .workout__field--invalid input {
+  border-color: var(--red);
+  box-shadow: 0 0 0 1px var(--red);
+}
+
+html[data-theme] #workout .workout__set--compact .workout__set-tick,
+html[data-theme] #workout .workout__drop .workout__set-tick {
+  grid-area: tick;
+  width: 48px;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  background: transparent;
+  border: 2px solid var(--border-strong);
+  border-radius: 12px;
+  color: var(--text-2);
+  box-shadow: none;
+}
+
+html[data-theme] #workout .workout__set--saved .workout__set-tick {
+  background: var(--red);
+  border-color: var(--red);
+  color: var(--on-red);
+}
+
+html[data-theme] #workout .workout__set--saved .workout__weight-input,
+html[data-theme] #workout .workout__set--saved .workout__reps-input {
+  background: var(--red-soft);
+  border-color: transparent;
+}
+
+html[data-theme] #workout .workout__set--saved .workout__set-num {
+  background: var(--red-soft);
+}
+
+html[data-theme] #workout .workout__set--just-saved .workout__set-tick {
+  animation: wk-pop 0.35s var(--ease);
+}
+
+@keyframes wk-pop {
+  40% { transform: scale(1.18); }
+}
+
+html[data-theme] #workout .workout__set-hint {
+  grid-column: 1 / -1;
+  grid-area: auto;
+  margin: 0;
+  font-size: 15px;
+  color: var(--danger);
+}
+
+html[data-theme] #workout .workout__tally {
+  display: flex;
+  align-items: center;
+  gap: var(--s4);
+  min-height: 48px;
+  padding: 0 var(--s4);
+  background: var(--surface-2);
+  border-radius: var(--radius-sm);
+}
+
+html[data-theme] #workout .workout__tally-text {
+  font-size: 15px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+html[data-theme] #workout .workout__tally .bar {
+  flex: 1;
+}
+
+html[data-theme] #workout .workout__set-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: var(--s2);
+  margin: 0;
+}
+
+html[data-theme] #workout .workout__add-set,
+html[data-theme] #workout .workout__dropset-btn {
+  min-height: 48px;
+  width: 100%;
+  margin: 0;
+  padding: 0 var(--s1);
+  background: transparent;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  font: 700 15px var(--font-body);
+  color: var(--text);
+}
+
+html[data-theme] #workout .workout__add-set:disabled {
+  opacity: 0.4;
+}
+
+html[data-theme] #workout .workout__dropset-icon {
+  color: var(--red-text);
+}
+
+html[data-theme] #workout .workout__dropset-btn--simple {
+  margin-top: var(--s2);
+}
+
+/* ---------- the other exercises, folded ---------- */
+
+html[data-theme] #workout .workout__cl-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  min-height: 76px;
+  padding: var(--s2) var(--s3);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  text-align: left;
+}
+
+html[data-theme] #workout .workout__cl-row--next {
+  border-color: var(--border-strong);
+}
+
+html[data-theme] #workout .workout__cl-badge {
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface-2);
+  border: 0;
+  border-radius: 10px;
+  color: var(--text);
+  font-weight: 700;
+}
+
+html[data-theme] #workout .workout__cl-badge--figure {
+  height: 60px;
+  background: none;
+}
+
+html[data-theme] #workout .workout__cl-badge .workout__figure {
+  width: 40px;
+  height: 60px;
+}
+
+html[data-theme] #workout .workout__cl-row--done .workout__cl-badge {
+  background: var(--red);
+  color: var(--on-red);
+}
+
+html[data-theme] #workout .workout__cl-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+html[data-theme] #workout .workout__cl-name {
+  font-size: 17px;
+  font-weight: 700;
+}
+
+html[data-theme] #workout .workout__cl-sub {
+  font-size: 15px;
+  color: var(--text-2);
+}
+
+html[data-theme] #workout .workout__cl-chev {
+  display: flex;
+  color: var(--text-2);
+}
+
+html[data-theme] #workout .workout__ss {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: var(--s3);
+}
+
+html[data-theme] #workout .workout__ss .workout__table-head {
+  margin-bottom: var(--s2);
+}
+
+html[data-theme] #workout .workout__ss .workout__set--compact {
+  border-bottom: 0;
+}
+
+/* ---------- notes, add exercise, finish ---------- */
+
+html[data-theme] #workout .workout__add-exercise-toggle {
+  width: 100%;
+  min-height: 52px;
+  background: transparent;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius);
+  font: 700 16px var(--font-body);
+  color: var(--text);
+}
+
+html[data-theme] #workout .workout__notes,
+html[data-theme] #workout .workout__coach-note {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: var(--s4);
+}
+
+html[data-theme] #workout .workout__coach-note {
+  border-left: 3px solid var(--red);
+}
+
+html[data-theme] #workout .workout__finish-btn {
+  width: 100%;
+  min-height: 56px;
+  background: var(--surface-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  font: 700 17px var(--font-body);
+  color: var(--text);
+}
+
+/* ---------- rest timer ---------- */
+
+html[data-theme] .workout__rest {
+  position: fixed;
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  z-index: 25;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  width: calc(100% - 24px);
+  max-width: calc(var(--page-max) - 24px);
+  padding: var(--s3) var(--s4);
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  color: var(--text);
+  animation: ds-fade 0.2s ease;
+}
+
+html[data-theme] .workout__rest[hidden] {
+  display: none;
+}
+
+html[data-theme] .workout__rest-icon {
+  display: flex;
+  color: var(--red-text);
+}
+
+html[data-theme] .workout__rest-mid {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+html[data-theme] .workout__rest-label {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+html[data-theme] .workout__rest-value {
+  font-size: 36px;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--text);
+}
+
+html[data-theme] .workout__rest--paused .workout__rest-value {
+  color: var(--text-2);
+}
+
+html[data-theme] .workout__rest--done .workout__rest-value,
+html[data-theme] .workout__rest--done .workout__rest-label {
+  color: var(--red-text);
+}
+
+html[data-theme] .workout__rest-target {
+  align-self: start;
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+html[data-theme] .workout__rest-controls {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: var(--s2);
+}
+
+html[data-theme] .workout__rest-btn {
+  width: 100%;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font: 700 15px var(--font-body);
+  color: var(--text);
+}
+
+html[data-theme] body.is-resting.has-nav {
+  padding-bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 160px);
+}
+
+/* ---------- finish / review ---------- */
+
+html[data-theme] .workout__review-title {
+  font-size: 28px;
+  font-weight: 800;
+}
+
+html[data-theme] .workout__review-tile {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+html[data-theme] .workout__review-tile-label {
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+html[data-theme] .workout__review-tile-value {
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-theme] .workout__review-pb {
+  background: var(--red-soft);
+  border: 1px solid var(--red);
+  border-radius: var(--radius);
+  animation: wk-pb 0.6s var(--ease) 0.15s both;
+}
+
+/* a new best slides in forward, like the arrow in the logo */
+@keyframes wk-pb {
+  from { opacity: 0; transform: translateX(-24px) skewX(-6deg); }
+}
+
+html[data-theme] .workout__review-save {
+  min-height: 56px;
+  background: var(--red);
+  color: var(--on-red);
+  border: 0;
+  border-radius: var(--radius-sm);
+  font: 700 17px var(--font-body);
+}
+
+@media (max-width: 360px) {
+  html[data-theme] #workout .workout__table-head,
+  html[data-theme] #workout .workout__set--compact,
+  html[data-theme] #workout .workout__drop {
+    grid-template-columns: 34px minmax(0, 1fr) 70px 54px 48px;
+    column-gap: 6px;
+  }
+  html[data-theme] #workout .workout__set--compact .workout__set-num {
+    width: 34px;
+  }
+  html[data-theme] #workout .workout__table-head {
+    font-size: 14px;
+  }
+  html[data-theme] #workout .workout__name {
+    font-size: 26px;
+  }
+}

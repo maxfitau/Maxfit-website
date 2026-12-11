@@ -434,7 +434,7 @@
   width: 56px;
   height: 56px;
   overflow: hidden;
-  background: #111;
+  background: var(--bg);
   border: 1px solid var(--line);
   border-radius: 10px;
 }
@@ -620,7 +620,7 @@
 }
 .builder__chip--drop { background: rgba(224, 0, 0, 0.1); border: 1px solid rgba(224, 0, 0, 0.5); }
 .builder__chip--drop svg { color: var(--red); flex-shrink: 0; }
-.builder__chip--grey { color: var(--grey); background: rgba(255, 255, 255, 0.05); border: 1px solid var(--line); }
+.builder__chip--grey { color: var(--grey); background: rgba(var(--ink), 0.05); border: 1px solid var(--line); }
 .builder__chip-btn,
 .builder__chip-x {
   width: 36px;
@@ -710,7 +710,7 @@
 }
 
 .builder__row-more-btn:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(var(--ink), 0.08);
 }
 
 .builder__row-menu {
@@ -743,7 +743,7 @@
 }
 
 .builder__row-menu-item:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(var(--ink), 0.08);
 }
 
 /* The bracket down the side of a group. It runs on through the gap between rows. */
@@ -845,7 +845,7 @@
   font-family: var(--font-body);
   font-size: 14px;
   color: var(--grey);
-  background: rgba(255, 255, 255, 0.04);
+  background: rgba(var(--ink), 0.04);
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
 }
@@ -1448,7 +1448,7 @@
 
 .builder__week-diff--down {
   color: var(--dim);
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(var(--ink), 0.06);
 }
 
 .builder__week-note {

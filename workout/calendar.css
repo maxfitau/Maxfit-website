@@ -197,7 +197,7 @@
   margin: 2px 0 0;
   font-family: var(--font-body);
   font-size: 14px;
-  color: var(--grey, #ccc);
+  color: var(--grey, var(--grey));
 }
 
 .calendar__detail-workout-name {

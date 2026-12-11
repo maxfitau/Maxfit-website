@@ -98,7 +98,7 @@
   }
 
   .coach-sidebar__link:hover {
-    background: rgba(255, 255, 255, 0.06);
+    background: rgba(var(--ink), 0.06);
   }
 
   .coach-sidebar__link.is-active {

@@ -1,8 +1,12 @@
 /*
- * Strength progress — opened from the workout history calendar
- * (workout/calendar.html -> progress.html?id=<slug>). Same identity
+ * Progress — the fourth tab (progress.html?id=<slug>). Same identity
  * resolution as the rest of the workout pages: ?id= in the URL, falling
  * back to whatever the card last remembered in localStorage.
+ *
+ * Everything on it is real: training volume, days trained and personal
+ * records from Logged Sets; the strength chart per exercise; and, for someone
+ * with Fuel on this phone, their weigh-ins, days on target and monthly goal.
+ * A section with nothing to show stays hidden.
  *
  * Reads the full "Logged Sets" history for this client (same read-only CSV
  * fetch the calendar page already uses) and turns it into one strength
@@ -41,6 +45,9 @@ const els = {
   legend: document.getElementById("gymLegend"),
   others: document.getElementById("gymOthers"),
   status: document.getElementById("status"),
+  tiles: document.getElementById("summaryTiles"),
+  strengthPanel: document.getElementById("strengthPanel"),
+  strengthEmpty: document.getElementById("strengthEmpty"),
 };
 
 const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -394,55 +401,333 @@ function exerciseInfo_() {
     .catch(() => ({ hidden: new Set(), shared: new Set() }));
 }
 
+// ---------------------------------------------------------------------------
+// The whole-training view
+// ---------------------------------------------------------------------------
+
+const DAY_MS = 86400000;
+let data_ = null; // { rows, col, slug, hidden, shared }
+let rangeDays_ = 91;
+let recordsAll_ = false;
+
+const $id = (id) => document.getElementById(id);
+const svgIcon = (name, size) => (typeof MaxSvg === "function" ? MaxSvg(name, size) : "");
+const thousands = (n) => Math.round(n).toLocaleString("en-AU");
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const isoDay = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+const shortDay = (date) => `${date.getDate()} ${MONTH_SHORT[date.getMonth()]}`;
+
+function todayDate_() {
+  return dateKeyToDate_(normalizeDateKey(MacroCore.sydneyDate()));
+}
+
+function mondayOf_(date) {
+  const d = new Date(date);
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  return d;
+}
+
+/** This client's rows as { date, exercise, kg, reps, type, gym }. */
+function readSets_({ rows, col, slug }) {
+  return rows
+    .filter((r) => String(r[col.client] || "").trim().toLowerCase() === slug)
+    .map((r) => {
+      const key = normalizeDateKey(col.date >= 0 ? r[col.date] : "");
+      if (!key) return null;
+      return {
+        date: dateKeyToDate_(key),
+        exercise: String(r[col.exercise] || "").trim(),
+        kg: Number(r[col.weight]) || 0,
+        reps: Number(r[col.reps]) || 0,
+        type: col.type >= 0 ? String(r[col.type] || "").trim().toLowerCase() : "",
+        gym: col.gym >= 0 ? String(r[col.gym] || "").trim() : "",
+      };
+    })
+    .filter(Boolean);
+}
+
+/** Kilos moved: ordinary lifting sets only, the same rule as the card's weekly recap. */
+const volumeOf = (sets) => sets.reduce((t, s) => t + (s.type ? 0 : s.kg * s.reps), 0);
+const daysOf = (sets) => new Set(sets.map((s) => s.date.getTime())).size;
+
+/**
+ * Every time a lift beat all earlier sessions (by estimated one-rep max), newest
+ * first. A gym's own machine is compared within that gym only.
+ */
+function records_(sets) {
+  const groups = new Map();
+  for (const s of sets) {
+    if (s.type || !(s.kg > 0) || !(s.reps > 0)) continue;
+    const name = s.exercise.toLowerCase();
+    if (data_.hidden.has(name)) continue;
+    const perGym = !data_.shared.has(name);
+    const key = perGym ? `${name}|${gymKey(s.gym)}` : name;
+    if (!groups.has(key)) groups.set(key, new Map());
+    const byDay = groups.get(key);
+    const e = epley1RM(s.kg, s.reps);
+    const t = s.date.getTime();
+    if (!byDay.has(t) || e > byDay.get(t).e) byDay.set(t, { e, set: s, perGym });
+  }
+  const out = [];
+  for (const byDay of groups.values()) {
+    let best = 0;
+    for (const t of [...byDay.keys()].sort((a, b) => a - b)) {
+      const day = byDay.get(t);
+      if (best && day.e > best + 0.01) out.push({ date: day.set.date, exercise: day.set.exercise, kg: day.set.kg, reps: day.set.reps, gym: day.perGym ? day.set.gym : "" });
+      best = Math.max(best, day.e);
+    }
+  }
+  return out.sort((a, b) => b.date - a.date);
+}
+
+/** Weeks for the shorter ranges, months for a year. The first and last may be part-periods. */
+function buckets_(since, today) {
+  const out = [];
+  if (rangeDays_ > 100) {
+    for (let d = new Date(since.getFullYear(), since.getMonth(), 1); d <= today; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) {
+      out.push({ from: d, to: new Date(d.getFullYear(), d.getMonth() + 1, 0), label: MONTH_SHORT[d.getMonth()], name: `${MONTH_SHORT[d.getMonth()]} ${d.getFullYear()}` });
+    }
+  } else {
+    for (let d = mondayOf_(since); d <= today; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 7)) {
+      out.push({ from: d, to: new Date(d.getFullYear(), d.getMonth(), d.getDate() + 6), label: shortDay(d), name: `Week of ${shortDay(d)}` });
+    }
+  }
+  return out;
+}
+
+/** A top-of-axis number that's easy to read: 1, 2, 2.5 or 5 times a power of ten. */
+function niceMax_(value) {
+  if (value <= 0) return 1;
+  const p = Math.pow(10, Math.floor(Math.log10(value)));
+  return [1, 2, 2.5, 5, 10].map((m) => m * p).find((m) => m >= value);
+}
+
+/** A bar chart from zero, with a labelled scale. Tapping a bar says what it is in the readout. */
+function drawBars_(box, readout, items, format, max) {
+  const top = max || niceMax_(Math.max(...items.map((i) => i.value)));
+  const say = (i) => {
+    readout.textContent = `${items[i].name}: ${format(items[i].value)}`;
+    box.querySelectorAll(".progress__bar").forEach((b, n) => b.setAttribute("aria-pressed", String(n === i)));
+  };
+  const mid = Math.floor((items.length - 1) / 2);
+  box.innerHTML = `
+    <div class="progress__scale num" aria-hidden="true"><span>${thousands(top)}</span><span>${top % 2 ? "" : thousands(top / 2)}</span><span>0</span></div>
+    <div class="progress__plot">
+      <div class="progress__cols">${items.map((it, i) => `<button type="button" class="progress__bar" data-i="${i}" aria-label="${it.name}: ${format(it.value)}" aria-pressed="false"><span style="height:${((it.value / top) * 100).toFixed(1)}%"></span></button>`).join("")}</div>
+      <div class="progress__xlabels" aria-hidden="true"><span>${items[0].label}</span>${items.length > 2 ? `<span>${items[mid].label}</span>` : ""}<span>${items.length > 1 ? items[items.length - 1].label : ""}</span></div>
+    </div>`;
+  box.onclick = (e) => {
+    const bar = e.target.closest(".progress__bar");
+    if (bar) say(Number(bar.dataset.i));
+  };
+  say(items.length - 1);
+}
+
+function renderTraining_(all, since, today) {
+  const inRange = all.filter((s) => s.date >= since && s.date <= today);
+  const before = all.filter((s) => s.date >= new Date(since.getTime() - rangeDays_ * DAY_MS) && s.date < since);
+  const prs = records_(all).filter((r) => r.date >= since);
+  const volume = volumeOf(inRange);
+  const was = volumeOf(before);
+  // Only compared when it's gone up (no shaming), and only when there's a whole earlier period to compare with.
+  const up = was > 0 && volume > was && all.some((s) => s.date < new Date(since.getTime() - rangeDays_ * DAY_MS)) ? Math.round((volume / was - 1) * 100) : 0;
+  const tile = (icon, label, value, note) => `<div class="panel stat"><span class="stat__label">${svgIcon(icon, 18)}${label}</span><span class="stat__value">${value}</span>${note || ""}</div>`;
+  els.tiles.innerHTML =
+    tile("calendar-check", "Days trained", daysOf(inRange)) +
+    tile("dumbbell", "Volume", volume >= 10000 ? `${(volume / 1000).toFixed(volume >= 100000 ? 0 : 1)}<small>t</small>` : `${thousands(volume)}<small>kg</small>`, up ? `<span class="stat__note stat__note--up">\u25b2 +${up}%</span>` : "") +
+    tile("trophy", "Records", prs.length);
+  els.tiles.hidden = false;
+
+  const buckets = buckets_(since, today).map((b) => {
+    const sets = inRange.filter((s) => s.date >= b.from && s.date <= b.to);
+    return { label: b.label, name: b.name, volume: volumeOf(sets), days: daysOf(sets) };
+  });
+  const anyVolume = buckets.some((b) => b.volume > 0);
+  $id("volumePanel").hidden = !anyVolume;
+  if (anyVolume) drawBars_($id("volumeChart"), $id("volumeReadout"), buckets.map((b) => ({ label: b.label, name: b.name, value: Math.round(b.volume) })), (v) => `${thousands(v)} kg`);
+  const anyDays = buckets.some((b) => b.days > 0);
+  $id("frequencyPanel").hidden = !anyDays;
+  if (anyDays) drawBars_($id("frequencyChart"), $id("frequencyReadout"), buckets.map((b) => ({ label: b.label, name: b.name, value: b.days })), (v) => plural(v, "day"), rangeDays_ > 100 ? null : 7);
+
+  const list = $id("recordsList");
+  $id("recordsPanel").hidden = !prs.length;
+  list.replaceChildren(...prs.slice(0, recordsAll_ ? 100 : 5).map((r) => {
+    const li = document.createElement("li");
+    li.innerHTML = `<span class="progress__record-icon">${svgIcon("trophy", 18)}</span><span class="progress__record-name"><b></b><small></small></span><span class="progress__record-value num"></span>`;
+    li.querySelector("b").textContent = r.exercise;
+    li.querySelector("small").textContent = [shortDay(r.date), r.gym].filter(Boolean).join(" · ");
+    li.querySelector(".progress__record-value").textContent = `${formatNum(r.kg)} kg × ${r.reps}`;
+    return li;
+  }));
+  const more = $id("recordsMore");
+  more.hidden = prs.length <= 5;
+  more.textContent = recordsAll_ ? "Show fewer" : `Show all ${prs.length}`;
+}
+
+/** The per-exercise strength chart, for the chosen range. */
+function renderStrength_(since) {
+  const { rows, col, slug, hidden, shared } = data_;
+  const recent = rows.filter((r) => {
+    const key = normalizeDateKey(col.date >= 0 ? r[col.date] : "");
+    return key && dateKeyToDate_(key) >= since;
+  });
+  // Exercises Max marked "Leave out of Strength Progress" in the builder (weights not comparable session to session).
+  const exercises = buildSeries_(recent, col, slug, shared).filter((ex) => !hidden.has(ex.key));
+  // Max's call: a lift that's net down since its first session in view just doesn't show, rather than surfacing a decrease.
+  const visible = exercises.filter(isShown_);
+
+  els.strengthPanel.hidden = false;
+  els.pickerRow.hidden = !visible.length;
+  els.content.hidden = !visible.length;
+  els.strengthEmpty.hidden = visible.length > 0;
+  if (!visible.length) {
+    els.strengthEmpty.textContent = exercises.length
+      ? "Nothing trending up right now — once a lift ticks back up, it'll show here."
+      : "Nothing to chart in this period. Try a longer range.";
+    return;
+  }
+  const byKey = new Map(visible.map((ex) => [ex.key, ex]));
+  // Opens on the most recent weighted lift (a bodyweight hold makes a dull first chart).
+  const keep = byKey.has(els.select.value) ? els.select.value : (visible.find((ex) => !ex.usesReps) || visible[0]).key;
+  populatePicker_(visible);
+  els.select.value = keep;
+  renderExercise_(byKey.get(keep));
+  els.select.onchange = () => {
+    const ex = byKey.get(els.select.value);
+    if (ex) renderExercise_(ex);
+  };
+}
+
+function renderRange_() {
+  const today = todayDate_();
+  const since = new Date(today.getFullYear(), today.getMonth(), today.getDate() - rangeDays_ + 1);
+  renderTraining_(readSets_(data_), since, today);
+  renderStrength_(since);
+  renderWeight_(since);
+}
+
+// ---------------------------------------------------------------------------
+// From Fuel: bodyweight, days on target, the monthly goal. Only on a phone
+// that holds this person's Fuel link; never worked out here, only shown.
+// ---------------------------------------------------------------------------
+
+let fuel_ = null; // the "progress" reply
+
+function renderWeight_(since) {
+  const panel = $id("weightPanel");
+  const all = fuel_ && !fuel_.hideWeight ? fuel_.weights || [] : [];
+  const points = all
+    .map((w) => ({ date: dateKeyToDate_(normalizeDateKey(w.date)), kg: Number(w.kg) }))
+    .filter((w) => w.kg > 0 && w.date >= since)
+    .sort((a, b) => a.date - b.date);
+  panel.hidden = !points.length;
+  if (!points.length) return;
+  const first = points[0];
+  const last = points[points.length - 1];
+  const change = Math.round((last.kg - first.kg) * 10) / 10;
+  const line = points.length < 2 || change === 0 ? `Last weighed ${shortDay(last.date)}` : `${change > 0 ? "+" : "−"}${formatNum(Math.abs(change))} kg since ${shortDay(first.date)}`;
+  panel.innerHTML = `<h2>Bodyweight</h2>
+    <p class="progress__big num">${last.kg.toFixed(1)} <small>kg</small></p>
+    <p class="progress__readout">${line}</p>
+    ${points.length > 1 ? `<div class="progress__chart-wrap">${buildChartSvg_([{ points: points.map((p) => ({ dateKey: normalizeDateKey(isoDay(p.date)), value: p.kg })), ...GYM_LINE_STYLES[0] }]).replace("Strength trend over time", "Bodyweight over time")}</div>` : ""}`;
+}
+
+function renderNutrition_() {
+  const panel = $id("nutritionPanel");
+  const days = fuel_ ? fuel_.days || [] : [];
+  const logged = days.filter((d) => d.kcal > 0);
+  panel.hidden = !logged.length;
+  if (!logged.length) return;
+  const green = days.filter((d) => d.green).length;
+  panel.innerHTML = `<h2>Nutrition</h2>
+    <p class="progress__big num">${green} <small>of the last 14 days on target</small></p>
+    <div class="progress__dots" role="img" aria-label="${green} of the last 14 days on target, ${logged.length} days logged">
+      ${days.map((d) => `<span class="${d.green ? "is-green" : d.kcal > 0 ? "is-logged" : ""}" title="${d.date}"></span>`).join("")}
+    </div>
+    <ul class="progress__key"><li class="is-green">On target</li><li class="is-logged">Logged</li><li>Not logged</li></ul>
+    <p class="progress__note">On target means protein at least 90% of yours and calories within 10%.</p>`;
+}
+
+function renderGoal_(reply, sets) {
+  const panel = $id("goalPanel");
+  const goal = reply && reply.goal;
+  const today = MacroCore.sydneyDate();
+  if (!goal || goal.locked || goal.end_date < today) return;
+  const fuel = reply.fuel || {};
+  const p = MacroCore.goalProgress(goal, {
+    sets: sets.filter((s) => !s.type).map((s) => ({ date: isoDay(s.date), exercise: s.exercise, kg: s.kg, reps: s.reps })),
+    weights: fuel.weights || [],
+    kcal: fuel.kcal || null,
+    greenWeeks: fuel.greenWeeks || [],
+  }, today);
+  panel.innerHTML = `<h2>This month's goal</h2><p class="progress__goal"></p>
+    <span class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p.pct}"><span style="width:${p.pct}%"></span></span>
+    <p class="progress__readout"></p>`;
+  panel.querySelector(".progress__goal").textContent = MacroCore.goalTitle(goal);
+  panel.querySelector(".progress__readout").textContent = [p.short, p.statusText].filter(Boolean).join(" · ");
+  panel.hidden = false;
+}
+
+function loadFuel_() {
+  if (typeof MacroApi === "undefined" || !MacroApi.configured()) return;
+  const sets = readSets_(data_);
+  MacroApi.call("goal", { id: data_.slug }).then((reply) => renderGoal_(reply, sets)).catch(() => {});
+  const who = MacroApi.identity();
+  if (!who.id || !who.k || slugify(who.id) !== data_.slug) return;
+  MacroApi.call("progress")
+    .then((reply) => {
+      fuel_ = reply.progress;
+      renderRange_();
+      renderNutrition_();
+    })
+    .catch(() => {});
+}
+
 async function init() {
+  document.querySelectorAll("[data-icon]").forEach((el) => { el.innerHTML = svgIcon(el.dataset.icon, 20); });
   if (!memberId) {
     showStatus("Open this from your membership card.", true);
     return;
   }
 
   const clientSlug = slugify(memberId);
-  els.backLink.href = `calendar.html?id=${encodeURIComponent(memberId)}`;
+  const qs = `?id=${encodeURIComponent(memberId)}`;
+  els.backLink.href = `calendar.html${qs}`;
+  $id("historyLink").href = `calendar.html${qs}`;
+  $id("musclesLink").href = `library.html${qs}`;
+  $id("startLink").href = `./${qs}`;
+  $id("progress").classList.add("is-loading");
 
-  let exercises;
   try {
     const [{ rows, col }, { hidden, shared }] = await Promise.all([fetchLoggedSets(clientSlug), exerciseInfo_()]);
-    // Exercises Max marked "Leave out of Strength Progress" in the builder (weights not comparable session to session).
-    exercises = buildSeries_(rows, col, clientSlug, shared).filter((ex) => !hidden.has(ex.key));
+    data_ = { rows, col, slug: clientSlug, hidden, shared };
   } catch (err) {
     showStatus("Couldn't load your workout history. Check your connection and reopen.", true);
     return;
+  } finally {
+    $id("progress").classList.remove("is-loading");
   }
 
-  if (!exercises.length) {
-    els.empty.hidden = false;
-    return;
-  }
-
-  // Max's call: a lift that's net down since its first logged session (same
-  // comparison as the headline "-X kg since ..." delta) just doesn't show
-  // here at all, rather than surfacing a decrease. A single-session exercise
-  // has no earlier point to compare against, so it's never "decreased" —
-  // it stays. Matches the site's existing no-shaming rule (CLAUDE.md).
-  const visible = exercises.filter(isShown_);
-
-  if (!visible.length) {
-    els.empty.hidden = false;
-    els.empty.querySelector(".progress__empty-text").textContent =
-      "Nothing trending up right now — once a lift ticks back up, it'll show here.";
-    return;
-  }
-
-  const exercisesByKey = new Map(visible.map((ex) => [ex.key, ex]));
-  populatePicker_(visible);
-  els.pickerRow.hidden = false;
-  els.select.value = visible[0].key;
-  els.content.hidden = false;
-  renderExercise_(visible[0]);
-
-  els.select.addEventListener("change", () => {
-    const ex = exercisesByKey.get(els.select.value);
-    if (ex) renderExercise_(ex);
+  const range = document.querySelector(".progress__range");
+  range.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-days]");
+    if (!b) return;
+    rangeDays_ = Number(b.dataset.days);
+    range.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    renderRange_();
   });
+  $id("recordsMore").addEventListener("click", () => {
+    recordsAll_ = !recordsAll_;
+    renderRange_();
+  });
+
+  if (!readSets_(data_).length) {
+    els.empty.hidden = false;
+    range.hidden = true;
+  } else {
+    renderRange_();
+  }
+  loadFuel_();
 }
 
 init();
