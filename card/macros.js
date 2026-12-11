@@ -34,6 +34,7 @@
     sheetBody: $("fuelSheetBody"),
     toast: $("fuelToast"),
     photoInput: $("fuelPhotoInput"),
+    backlogInput: $("fuelBacklogInput"),
     libraryInput: $("fuelLibraryInput"),
   };
   if (!els.panelFuel || !els.sheet) return;
@@ -994,6 +995,7 @@
     els.sheetBody.innerHTML = "";
     document.body.style.overflow = "";
     state.confirm = null;
+    if (!state.keepBacklog) state.backlog = null; // closing the sheet by hand stops the run of photos
   }
 
   // A locked sheet (the first-open note) only closes from its own button.
@@ -1154,7 +1156,7 @@
          <button class="fuel-mode" type="button" data-mode="search">${ICONS.search}Search<small>Foods &amp; saved meals</small></button>
          ${ai ? `<button class="fuel-mode${aiClass}" type="button" data-mode="fridge">${ICONS.fridge}What can I make?<small>${aiTag("Photo of your fridge")}</small></button>` : ""}
        </div>
-       ${ai && !locked && !usedUp ? '<button class="fuel-btn fuel-btn--quiet" type="button" data-mode="library">Choose a meal photo from your library</button>' : ""}`,
+       ${ai && !locked && !usedUp ? '<button class="fuel-btn fuel-btn--quiet" type="button" data-mode="library">Upload meal photos, to log earlier meals</button>' : ""}`,
       (body) => {
         body.querySelectorAll("[data-mode]").forEach((b) =>
           b.addEventListener("click", () => {
@@ -1166,7 +1168,7 @@
             else if (locked || usedUp) openUpsell(usedUp ? { reason: "limit" } : undefined);
             else if (mode === "fridge") openFridge();
             else if (mode === "describe") openDescribe();
-            else if (mode === "library") pickPhoto("meal", false);
+            else if (mode === "library") pickBacklog();
             else pickPhoto(mode, true);
           })
         );
@@ -1624,6 +1626,149 @@
           done();
           pickPhoto("meal", true);
         });
+      }
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Logging earlier meals from photos (2026-12-12). Pick several photos from the
+  // library; for each one in turn the day and meal come from when it was taken
+  // (the person can change the day), then it goes through the same read-and-confirm
+  // screens as a snapped meal and is added to that day. Each photo is one AI use.
+  // ---------------------------------------------------------------------------
+
+  const BACKLOG_MAX = 8;
+  const MEAL_DAY_RANGE = 366; // days back; same limit as weigh-ins
+
+  function pickBacklog() {
+    els.backlogInput.value = "";
+    els.backlogInput.click();
+  }
+
+  els.backlogInput.addEventListener("change", () => {
+    const files = Array.from(els.backlogInput.files || []).slice(0, BACKLOG_MAX);
+    if (Array.from(els.backlogInput.files || []).length > BACKLOG_MAX) toast(`Doing the first ${BACKLOG_MAX} photos`);
+    if (files.length) startBacklog(files);
+  });
+
+  function startBacklog(files) {
+    state.backlog = { queue: files.slice(), total: files.length };
+    nextBacklog();
+  }
+
+  /** When a photo was taken, as { date, hour, minute } in the phone's own time, or null. */
+  async function photoTaken(file) {
+    let taken = null;
+    try {
+      taken = exifTaken(new DataView(await file.slice(0, 262144).arrayBuffer()));
+    } catch (err) {
+      taken = null;
+    }
+    if (!taken && file.lastModified) {
+      // No camera data (a screenshot, or a photo that was edited): the file's own date is the best guess, and the person can change the day.
+      const p = {};
+      new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Sydney", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+        .formatToParts(new Date(file.lastModified))
+        .forEach((x) => (p[x.type] = x.value));
+      taken = { date: `${p.year}-${p.month}-${p.day}`, hour: Number(p.hour), minute: Number(p.minute), guess: true };
+    }
+    const today = MacroCore.sydneyDate();
+    if (!taken || taken.date > today || taken.date < shiftDate(today, -MEAL_DAY_RANGE)) return null;
+    return taken;
+  }
+
+  /** Reads DateTimeOriginal (or DateTime) out of a JPEG's EXIF block. */
+  function exifTaken(v) {
+    if (v.getUint16(0) !== 0xffd8) return null;
+    let p = 2;
+    while (p + 4 < v.byteLength) {
+      const marker = v.getUint16(p);
+      if ((marker & 0xff00) !== 0xff00) return null;
+      if (marker === 0xffe1 && v.getUint32(p + 4) === 0x45786966) return exifDate(v, p + 10);
+      p += 2 + v.getUint16(p + 2);
+    }
+    return null;
+  }
+
+  function exifDate(v, tiff) {
+    const little = v.getUint16(tiff) === 0x4949;
+    const u16 = (o) => v.getUint16(o, little);
+    const u32 = (o) => v.getUint32(o, little);
+    const entries = (ifd) => {
+      const out = {};
+      const n = u16(ifd);
+      for (let i = 0; i < n; i++) out[u16(ifd + 2 + i * 12)] = { count: u32(ifd + 2 + i * 12 + 4), value: ifd + 2 + i * 12 + 8 };
+      return out;
+    };
+    const text = (e) => {
+      const at = e.count > 4 ? tiff + u32(e.value) : e.value;
+      let s = "";
+      for (let i = 0; i < Math.min(e.count, 19); i++) s += String.fromCharCode(v.getUint8(at + i));
+      return s;
+    };
+    const ifd0 = entries(tiff + u32(tiff + 4));
+    let tag = null;
+    if (ifd0[0x8769]) {
+      const sub = entries(tiff + u32(ifd0[0x8769].value));
+      tag = sub[0x9003] || sub[0x9004] || null;
+    }
+    tag = tag || ifd0[0x0132];
+    const m = tag && /^(\d{4}):(\d\d):(\d\d) (\d\d):(\d\d)/.exec(text(tag));
+    return m ? { date: `${m[1]}-${m[2]}-${m[3]}`, hour: Number(m[4]), minute: Number(m[5]) } : null;
+  }
+
+  /** The next photo in the run: pick its day, add a note, then read it. */
+  async function nextBacklog() {
+    const run = state.backlog;
+    if (!run || !run.queue.length) return;
+    const file = run.queue.shift();
+    const position = run.total - run.queue.length;
+    const taken = await photoTaken(file);
+    if (state.backlog !== run) return; // closed while the photo was being read
+    const today = MacroCore.sydneyDate();
+    const day = taken ? taken.date : state.viewDate;
+    const url = URL.createObjectURL(file);
+    const more = run.queue.length > 0;
+    openSheet(
+      `<h2 class="fuel-sheet__title" id="fuelSheetTitle">${run.total > 1 ? `Photo ${position} of ${run.total}` : "What's in it?"}</h2>
+       <p class="fuel-sheet__sub">Check the day, and say what's in it if you know.</p>
+       <img class="fuel-photo" src="${url}" alt="Your meal photo" />
+       <label class="fuel-field"><span class="card__label">Which day was this meal?</span>
+         <input class="fuel-input" type="date" data-day value="${day}" min="${shiftDate(today, -MEAL_DAY_RANGE)}" max="${today}" /></label>
+       <textarea class="fuel-input fuel-note" data-note rows="2" maxlength="300" placeholder="e.g. 200g chicken breast, 1 cup rice, cooked in olive oil" aria-label="What's in your meal"></textarea>
+       <button class="fuel-btn" type="button" data-go>Read my meal</button>
+       ${more ? '<button class="fuel-btn fuel-btn--ghost" type="button" data-skip>Skip this photo</button>' : ""}
+       <button class="fuel-btn fuel-btn--quiet" type="button" data-close>${more ? "Stop" : "Cancel"}</button>
+       <p class="fuel-disclaimer">Uses 1 AI scan per photo. ${esc(aiLeftText())}</p>`,
+      (body) => {
+        const done = () => URL.revokeObjectURL(url);
+        body.querySelector("[data-go]").addEventListener("click", async (e) => {
+          const picked = body.querySelector("[data-day]").value;
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(picked) || picked > today || picked < shiftDate(today, -MEAL_DAY_RANGE)) {
+            toast("Pick a day from the last year");
+            return;
+          }
+          const note = body.querySelector("[data-note]").value.trim();
+          e.target.disabled = true;
+          if (picked !== state.viewDate) await goToDay(picked);
+          done();
+          const before = state.addMeal;
+          // The meal follows the time the photo was taken, when the day is still the day it was taken.
+          if (taken && !taken.guess && taken.date === picked) state.addMeal = MacroCore.mealForHour(taken.hour);
+          state.keepBacklog = true; // analysePhoto may open another sheet; the run carries on
+          try {
+            await analysePhoto(file, "meal", note);
+          } finally {
+            state.keepBacklog = false;
+            state.addMeal = before;
+          }
+        });
+        const skip = body.querySelector("[data-skip]");
+        if (skip) skip.addEventListener("click", () => {
+          done();
+          nextBacklog();
+        });
+        body.querySelector("[data-close]").addEventListener("click", done);
       }
     );
   }
@@ -2373,7 +2518,16 @@
             try {
               const mealName = c.meal;
               const ids = await addItems(items, mealName);
-              openAfterLog(mealName, ids);
+              if (state.backlog && state.backlog.queue.length) {
+                state.keepBacklog = true;
+                closeSheet();
+                state.keepBacklog = false;
+                toast("Added. On to the next photo");
+                nextBacklog();
+              } else {
+                state.backlog = null;
+                openAfterLog(mealName, ids);
+              }
             } catch (err) {
               add.disabled = false;
               add.textContent = `Add to ${where}`;
