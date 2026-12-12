@@ -90,7 +90,8 @@
     plan: null, // { access, tier, kind, until, daysLeft, interval, links: { gold: { month, year }, … }, portalUrl, aiPerDay } from the server
     foods: [],
     moreIdeas: false,
-    chat: [], // Food Q&A messages, this visit only: { role, content }
+    chat: [], // Food Q&A messages, this visit only: { role, content } (+ copilot: proposal, id, applied, dismissed, note)
+    chatId: 0,
     awaitingUpgrade: false,
     weightTrend: null, // { kg, date, change7 } from the server
     progress: null, // the last `progress` response
@@ -578,7 +579,7 @@
     return `
       <div class="fx-actions">
         <button class="fx-scan btn btn--primary${usedUp ? " is-out" : ""}" type="button" data-act="scan"${skeleton ? " disabled" : ""}>${MaxSvg("plus", 24)}<span>Log food</span></button>
-        ${ai || skeleton ? `<button class="fx-ask btn btn--secondary" type="button" data-act="ask" aria-label="Food Q&amp;A: general questions about healthy eating"${skeleton ? " disabled" : ""}>${MaxSvg("message-circle", 22)}<span>Q&amp;A</span></button>` : ""}
+        ${ai || skeleton ? `<button class="fx-ask btn btn--secondary" type="button" data-act="ask" aria-label="${scopeExempt() ? "Fuel copilot: talk through your goals and targets" : "Food Q&amp;A: general questions about healthy eating"}"${skeleton ? " disabled" : ""}>${MaxSvg("message-circle", 22)}<span>${scopeExempt() ? "Copilot" : "Q&amp;A"}</span></button>` : ""}
       </div>
       ${caption ? `<p class="fx-caption">${caption}</p>` : ""}`;
   }
@@ -2573,24 +2574,62 @@
   // ---------------------------------------------------------------------------
 
   const CHAT_STARTERS = ["What's a good afternoon snack?", "How do I read a food label?", "What counts as a serve of vegetables?"];
+  // The Fuel copilot (2026-12-12): Food Q&A for the people Max has given full access. It can propose new targets.
+  const COPILOT_STARTERS = ["I want to drop my calories a little", "Am I eating enough protein?", "How has my week looked?", "I want to build muscle"];
+  const COPILOT_INTRO = "Tell me what you're after and I'll look at your targets, weight and what you've been eating. If a change makes sense I'll suggest it, and nothing changes until you tap Apply.";
   const GUIDANCE_LINE = "General guidance only. See a dietitian for a personalised plan.";
 
   function chatHtml() {
     if (!state.chat.length) {
       return `<p class="fuel-disclaimer">${
-        scopeExempt() ? "Ask anything about food and nutrition." : "Ask general questions about healthy eating: the food groups and serves, reading labels, recipe and snack ideas, cooking and shopping tips, or how to use Fuel."
+        scopeExempt() ? COPILOT_INTRO : "Ask general questions about healthy eating: the food groups and serves, reading labels, recipe and snack ideas, cooking and shopping tips, or how to use Fuel."
       }</p>
-        <div class="fuel-serves">${CHAT_STARTERS.map((q) => `<button type="button" data-starter="${esc(q)}">${esc(q)}</button>`).join("")}</div>`;
+        <div class="fuel-serves">${(scopeExempt() ? COPILOT_STARTERS : CHAT_STARTERS).map((q) => `<button type="button" data-starter="${esc(q)}">${esc(q)}</button>`).join("")}</div>`;
     }
     return state.chat
       .map((m) => {
         if (m.role === "user") return `<div class="fuel-msg fuel-msg--me">${esc(m.content)}</div>`;
         if (m.pending) return `<div class="fuel-msg"><span class="fuel-typing"><i></i><i></i><i></i></span></div>`;
+        if (m.note) return `<div class="fuel-msg fuel-msg--note">${esc(m.content)}</div>`;
+        if (m.proposal) return `<div class="fuel-msg">${esc(m.content).replace(/\n/g, "<br>")}${proposalHtml(m)}</div>`;
         return `<div class="fuel-msg${m.error ? " fuel-msg--error" : ""}">${esc(m.content).replace(/\n/g, "<br>")}${
           m.error || scopeExempt() ? "" : `<span class="fuel-msg__guide">${esc(GUIDANCE_LINE)}</span>`
         }</div>`;
       })
       .join("");
+  }
+
+  /** The copilot's suggested targets next to today's, with Apply. Nothing changes until it's tapped. */
+  function proposalHtml(m) {
+    const p = m.proposal;
+    const cur = state.targets || {};
+    const hide = hideKcal();
+    const rows = [
+      ["kcal", "Calories", ""],
+      ["protein_g", "Protein", "g"],
+      ["carbs_g", "Carbs", "g"],
+      ["fat_g", "Fat", "g"],
+    ]
+      .filter(([k]) => !(hide && k === "kcal"))
+      .map(([k, label, unit]) => {
+        const was = m.applied ? m.was && m.was[k] : cur[k];
+        const arrow = was != null && Number(was) !== Number(p[k]) ? `<s>${esc(Math.round(was))}</s> ` : "";
+        return `<li><span>${label}</span><b>${arrow}${esc(Math.round(p[k]))}${unit}</b></li>`;
+      })
+      .join("");
+    let goal = "";
+    if (p.change_goal) {
+      const bits = [];
+      if (p.goal_weight_kg) bits.push(`goal weight ${esc(kgText(p.goal_weight_kg))} kg`);
+      if (p.weekly_rate_kg) bits.push(`${p.weekly_rate_kg < 0 ? "lose" : "gain"} ${esc(kgText(Math.abs(p.weekly_rate_kg)))} kg a week`);
+      if (bits.length) goal = `<p class="fuel-proposal__goal">Also sets: ${bits.join(", ")}.</p>`;
+    }
+    const foot = m.applied
+      ? `<p class="fuel-proposal__done">${MaxSvg("check", 16)} Applied</p>`
+      : m.dismissed
+        ? `<p class="fuel-proposal__done">Not applied</p>`
+        : `<div class="fuel-proposal__actions"><button class="fuel-btn" type="button" data-apply="${esc(String(m.id))}">Apply these</button><button class="fuel-btn fuel-btn--quiet" type="button" data-dismiss="${esc(String(m.id))}">Not now</button></div>`;
+    return `<div class="fuel-proposal"><p class="fuel-proposal__title">Suggested daily targets</p><ul>${rows}</ul>${goal}${p.why ? `<p class="fuel-proposal__why">${esc(p.why)}</p>` : ""}${foot}</div>`;
   }
 
   function openChat() {
@@ -2599,11 +2638,11 @@
       return;
     }
     openSheet(
-      `<h2 class="fuel-sheet__title" id="fuelSheetTitle">Ask about healthy eating</h2>
+      `<h2 class="fuel-sheet__title" id="fuelSheetTitle">${scopeExempt() ? "Fuel copilot" : "Ask about healthy eating"}</h2>
        <p class="fuel-sheet__sub" data-chat-left>${esc(aiLeftText() || planText())}</p>
        <div class="fuel-chat" data-chat>${chatHtml()}</div>
        <form class="fuel-inline" data-chat-form autocomplete="off">
-         <input class="fuel-input" name="q" maxlength="500" placeholder="Ask a healthy-eating question…" aria-label="Your question" />
+         <input class="fuel-input" name="q" maxlength="500" placeholder="${scopeExempt() ? "Tell me your goal, or ask anything…" : "Ask a healthy-eating question…"}" aria-label="Your question" />
          <button class="fuel-btn" type="submit">Send</button>
        </form>
        ${
@@ -2627,12 +2666,14 @@
           state.chat.push(pending);
           paint();
           const history = state.chat
-            .filter((m) => !m.pending && !m.error)
+            .filter((m) => !m.pending && !m.error && !m.note)
             .slice(-10)
             .map((m) => ({ role: m.role, content: m.content }));
           try {
-            const data = await MacroApi.call("chat", { date: state.viewDate, messages: history }, { timeoutMs: 60000 });
+            const data = await MacroApi.call(scopeExempt() ? "copilot" : "chat", { date: state.viewDate, messages: history }, { timeoutMs: 60000 });
             Object.assign(pending, { pending: false, content: data.reply });
+            if (data.proposal) Object.assign(pending, { proposal: data.proposal, id: ++state.chatId });
+            else if (data.proposalDropped) pending.content += "\n\n(I can't suggest those numbers here. Fuel's safety checks stop changes that are too low or too big in one step.)";
             setAiToday(data.aiToday);
             const left = body.querySelector("[data-chat-left]");
             if (left) left.textContent = aiLeftText();
@@ -2666,6 +2707,41 @@
             send(starter.dataset.starter);
             return;
           }
+          const apply = e.target.closest("[data-apply]");
+          const dismiss = e.target.closest("[data-dismiss]");
+          const msg = state.chat.find((m) => m.proposal && String(m.id) === String((apply || dismiss || {}).dataset && (apply || dismiss).dataset[apply ? "apply" : "dismiss"]));
+          if (!msg || msg.applied || msg.dismissed) return;
+          if (dismiss) {
+            msg.dismissed = true;
+            paint();
+            return;
+          }
+          if (!apply || state.busy) return;
+          state.busy = true;
+          apply.disabled = true;
+          apply.textContent = "Applying…";
+          try {
+            const was = Object.assign({}, state.targets);
+            const data = await MacroApi.call("copilotApply", { proposal: msg.proposal });
+            state.targets = data.targets;
+            msg.applied = true;
+            msg.was = was;
+            const t = data.targets;
+            state.chat.push({
+              role: "assistant",
+              note: true,
+              content: hideKcal() ? `Targets updated: ${Math.round(t.protein_g)}g protein, ${Math.round(t.carbs_g)}g carbs, ${Math.round(t.fat_g)}g fat.` : `Targets updated: ${Math.round(t.kcal)} kcal, ${Math.round(t.protein_g)}g protein, ${Math.round(t.carbs_g)}g carbs, ${Math.round(t.fat_g)}g fat.`,
+            });
+            render();
+            toast("Targets updated");
+          } catch (err) {
+            apply.disabled = false;
+            apply.textContent = "Apply these";
+            state.chat.push({ role: "assistant", note: true, content: err.message || "Couldn't apply that. Nothing was changed." });
+          } finally {
+            state.busy = false;
+          }
+          paint();
         });
         box.scrollTop = box.scrollHeight;
       }

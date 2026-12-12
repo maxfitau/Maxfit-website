@@ -557,3 +557,13 @@ Build one phase at a time. **Stop after each phase for Max to test.** At the end
 - **Phase 4:** should nutrition punches add to "Total Classes Attended" (which would inflate attendance) or go in a new column?
 - Panel radius: the brief says 14px, but the existing card uses 18px/10px. FUEL uses 14px.
 - **Public CRM holds contact details (found 2026-09-26, not yet decided):** the shared CRM sheet has *Phone* and *Email* columns in Sessions Remaining (5 of 9 clients had a phone and 4 of 9 an email) and a *Leads* tab with a phone and email on every row, all readable by anyone with the link. That contradicts the "never hold private data" rule in Stack above. No page reads those columns, so they could move to a private sheet; the sign-up handler (`handleSignup_`, and `isEmailAlreadyPresent_`'s duplicate check) would need to follow. Ask Max before changing his CRM.
+
+## Fuel copilot and workout rename (built 2026-12-12)
+
+**Fuel copilot** (Macros.gs `2026-12-12b`, card/macros.js `20261212b`): for members with `scope_exempt = Y` ("Full access, no client guardrails": Max, family, friends he trusts) the Q&A button reads "Copilot" and talks like a nutritionist. Everyone else keeps the plain Food Q&A, and `copilot` / `copilotApply` refuse (`copilot_off`) unless `scope_exempt` is Y. The `friends_price` flag is a different, price-only switch and does not unlock it.
+- `actionCopilot_` sends their targets, goal weight and pace, recent weigh-ins (not if hide_weight) and the last 14 days of eating. The reply can carry a `proposal` (new kcal and macros, optionally goal weight and weekly pace). It changes NOTHING until they tap Apply.
+- `cleanProposal_` runs on the model's output and again in `actionCopilotApply_` (the phone is never trusted): never under 1,200 kcal, never more than 30% below today's target in one step, pace within 1 kg a week, macros that don't add up are fixed through carbs. A dropped proposal tells the person why. Applying writes the targets as the person's own edit and logs "copilot" in Target History.
+- Disordered-eating safety net kept in the prompt (no numbers, no proposal, Butterfly line). Hidden calories: the reply avoids kcal and the card hides the kcal row.
+- Tests (scratchpad): copilot_backend.py (28, real Macros.gs, scripted AI), copilot_ui.py (20).
+
+**Rename a workout** (workout/builder.js `20261212a`, front end only): open a saved workout, edit the name, Save. The button reads "Save & rename"; the exercises stay on screen. Save writes the new name, deletes the old one and puts it back in the old order. "Make a copy instead" keeps both; "Start blank" is the old behaviour. A case-only change (legs to Legs) skips the delete. Logged history stays under the old name. Test: rename.py (24).

@@ -2774,3 +2774,73 @@ body.is-fuel #panelFuel > .fuel-loading {
   font-size: 14px;
   color: var(--dim);
 }
+
+/* Fuel copilot (2026-12-12): a suggested change to the daily targets, inside a chat bubble. */
+.fuel-msg--note {
+  align-self: center;
+  max-width: 96%;
+  font-size: 13px;
+  color: var(--grey);
+  background: transparent;
+  border-style: dashed;
+  border-radius: 12px;
+  text-align: center;
+}
+
+.fuel-proposal {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid rgba(224, 0, 0, 0.45);
+  border-radius: 12px;
+  background: rgba(224, 0, 0, 0.06);
+}
+
+.fuel-proposal__title {
+  margin: 0 0 6px;
+  font-family: var(--font-head);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--grey);
+}
+
+.fuel-proposal ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.fuel-proposal li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 3px 0;
+}
+
+.fuel-proposal li s {
+  color: var(--grey);
+  font-weight: 400;
+}
+
+.fuel-proposal__goal,
+.fuel-proposal__why,
+.fuel-proposal__done {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--grey);
+}
+
+.fuel-proposal__done {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--white);
+  font-weight: 700;
+}
+
+.fuel-proposal__actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}

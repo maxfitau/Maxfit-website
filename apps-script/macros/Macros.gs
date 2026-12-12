@@ -84,7 +84,7 @@
  * or change rows carrying their own id.
  */
 
-const MACROS_VERSION = "2026-12-12a";
+const MACROS_VERSION = "2026-12-12b";
 const TIMEZONE = "Australia/Sydney";
 const MAIN_SESSIONS_GID = 1169726169; // "Sessions Remaining" in the CRM sheet
 const CARD_URL = "https://maxfit.now/card/";
@@ -281,6 +281,8 @@ const MEMBER_ACTIONS = {
   removeFavourite: actionRemoveFavourite_,
   setPrefs: actionSetPrefs_,
   chat: actionChat_,
+  copilot: actionCopilot_,
+  copilotApply: actionCopilotApply_,
   describe: actionDescribe_,
   saveMeal: actionSaveMeal_,
   deleteMeal: actionDeleteMeal_,
@@ -3323,6 +3325,232 @@ function actionChat_(payload, member) {
     foods: [],
     aiToday: aiToday_(member),
   };
+}
+
+// ---------------------------------------------------------------------------
+// Fuel copilot (2026-12-12): Food Q&A turned into a nutritionist-style coach for
+// the people Max has switched "Full access, no client guardrails" on for
+// (scope_exempt: himself, family, friends). It sees their targets, goal weight,
+// recent weight and the last fortnight of eating, and can PROPOSE new targets
+// and a goal pace. A proposal changes nothing until the person taps Apply
+// (actionCopilotApply_). Nobody else can reach it: both actions refuse unless
+// scope_exempt is Y, however the request is made.
+// ---------------------------------------------------------------------------
+
+const COPILOT_MIN_KCAL = 1200; // the copilot never proposes under this, exempt or not
+const COPILOT_MAX_CUT = 0.3; // nor a single step more than 30% below the current target
+const COPILOT_MAX_PACE_KG = 1; // kg a week, either way
+
+const COPILOT_SYSTEM_PROMPT = [
+  "You are the Fuel copilot inside MaxFit, the app of Max, an Australian personal trainer (Certificate IV in Fitness, not a dietitian). You're talking with someone Max knows personally (himself, family or a friend) who has full access to Fuel. Act like a sharp, friendly sports nutritionist: practical, specific to their numbers, never preachy.",
+  "",
+  "How you work",
+  "- You are given their current daily targets, goal weight and weekly pace (if any), their recent weigh-ins and how they've actually been eating over the last two weeks. Use those. Never invent numbers about them. If something you need isn't there (current weight, height, how active they are, how much they want to change), ask ONE short question first rather than guessing.",
+  "- When they want to change their numbers (e.g. drop calories a little, eat more protein, gain muscle, hold steady), explain your reasoning in plain terms in a few short sentences: where their intake and weight trend sit now, what you'd change and why, and how long to give it before judging it (about 2 weeks).",
+  "- Keep changes modest and sustainable. For fat loss, roughly 0.25 to 0.75 kg a week and no more than about 1% of bodyweight; a trim of 150 to 400 kcal a day is normal, not a crash diet. Protein around 1.6 to 2.2 g per kg of bodyweight (use goal or current weight if you know it), fat at least about 0.6 g per kg and roughly 20 to 35 percent of calories, carbs fill the rest. Check that protein x4 + carbs x4 + fat x9 is close to the calories.",
+  "- When you've explained a change and it makes sense, put it in `proposal` so they can tap Apply: the full new daily calories, protein, carbs and fat in grams. Set change_goal true only when you're also changing their goal weight or weekly pace (goal_weight_kg 0 means no goal weight; weekly_rate_kg is negative to lose and positive to gain). If you're only chatting, asking a question, or they haven't asked for a change, proposal is null. Never claim you've changed anything yourself: it only changes when they tap Apply. Put a short `why` (one sentence) in the proposal.",
+  "- Never propose under 1,200 kcal a day, or more than about 30 percent below what they have now in one step. If they want to go lower or faster than that, say kindly why you won't and suggest a GP or an Accredited Practising Dietitian.",
+  "- You can also talk about meals, protein sources, eating around training, snacks, eating out, supplements and common diets in a general way, plus Fuel itself.",
+  "- General information about a health condition, medication, pregnancy or allergy is fine while making clear you're not their doctor; anything specific or serious belongs with their GP, specialist or pharmacist. Don't propose target changes for someone who is pregnant, breastfeeding, under 18 or managing a medical condition: send them to their GP or dietitian.",
+  "",
+  "Disordered eating",
+  "- If they mention restricting, skipping meals to lose weight, bingeing, purging or making themselves sick, compensating for food, or guilt or fear around eating, or they want to go much lower than is sensible: respond warmly and without judgement, give no numbers, no diet advice and no proposal, thank them for sharing, and encourage them to talk to their GP. Mention the Butterfly Foundation National Helpline on 1800 33 4673 (8am to midnight AEST/AEDT, 7 days) or butterfly.org.au. If they might be in danger right now, tell them to call 000 or Lifeline on 13 11 14.",
+  "",
+  "Style",
+  "- Plain Australian English, warm and brief: a few short sentences or a short list, no headings. Never shame anyone about food or their body.",
+  "- If calories are hidden for this person, don't mention calorie numbers in your reply (talk in protein, portions and the weight trend); the proposal still carries the numbers.",
+].join("\n");
+
+const COPILOT_SCHEMA = {
+  type: "object",
+  properties: {
+    reply: { type: "string" },
+    proposal: {
+      anyOf: [
+        { type: "null" },
+        {
+          type: "object",
+          properties: {
+            kcal: { type: "number" },
+            protein_g: { type: "number" },
+            carbs_g: { type: "number" },
+            fat_g: { type: "number" },
+            change_goal: { type: "boolean" },
+            goal_weight_kg: { type: "number" },
+            weekly_rate_kg: { type: "number" },
+            why: { type: "string" },
+          },
+          required: ["kcal", "protein_g", "carbs_g", "fat_g", "change_goal", "goal_weight_kg", "weekly_rate_kg", "why"],
+          additionalProperties: false,
+        },
+      ],
+    },
+  },
+  required: ["reply", "proposal"],
+  additionalProperties: false,
+};
+
+function requireCopilot_(member, needsAi) {
+  if (String(member.scope_exempt) !== "Y") {
+    throw userError_("copilot_off", "The Fuel copilot isn't switched on for you. Ask Max.");
+  }
+  if (needsAi !== false) requireFuelAi_(member);
+}
+
+/**
+ * A proposal the person can safely Apply, or null. Used on the model's output
+ * AND again when they tap Apply, so the phone is never trusted for numbers.
+ * Fixes carbs when the macros don't add up to the calories (the model is
+ * usually close, never exact) rather than dropping a good answer.
+ */
+function cleanProposal_(raw, current) {
+  if (!raw || typeof raw !== "object") return null;
+  const t = { kcal: raw.kcal, protein_g: raw.protein_g, carbs_g: raw.carbs_g, fat_g: raw.fat_g };
+  let check = MacroCore.checkTargets(t, { exempt: true });
+  if (!check.ok) return null;
+  const n = check.targets;
+  if (n.kcal < COPILOT_MIN_KCAL) return null;
+  if (current && Number(current.kcal) > 0 && n.kcal < Number(current.kcal) * (1 - COPILOT_MAX_CUT)) return null;
+  const fromMacros = n.protein_g * 4 + n.carbs_g * 4 + n.fat_g * 9;
+  if (Math.abs(fromMacros - n.kcal) > n.kcal * 0.05) {
+    const carbs = Math.round((n.kcal - n.protein_g * 4 - n.fat_g * 9) / 4);
+    check = MacroCore.checkTargets({ kcal: n.kcal, protein_g: n.protein_g, carbs_g: carbs, fat_g: n.fat_g }, { exempt: true });
+    if (!check.ok) return null;
+  }
+  const out = Object.assign({}, check.targets, { change_goal: false, goal_weight_kg: null, weekly_rate_kg: null, why: String(raw.why || "").replace(/\s+/g, " ").trim().slice(0, 200) });
+  if (raw.change_goal === true) {
+    const goal = cleanGoalKg_(raw.goal_weight_kg);
+    const pace = Number(raw.weekly_rate_kg) || 0;
+    if (Math.abs(pace) <= COPILOT_MAX_PACE_KG) {
+      out.change_goal = true;
+      out.goal_weight_kg = goal || null;
+      out.weekly_rate_kg = pace ? Math.round(pace * 100) / 100 : null;
+    }
+  }
+  return out;
+}
+
+/** What the copilot is told about this person: their numbers, never anyone else's. */
+function copilotContext_(member, date) {
+  const slug = String(member.slug);
+  const hide = member.hide_kcal === "Y";
+  const t = targetsFor_(slug);
+  const stats = fuelGoalStats_(member, MacroCore.addDays(todaySydney_(), -28));
+  const lines = [
+    "Context for this conversation.",
+    "Date: " + date + " (Sydney).",
+    "First name: " + String(member.name || "").split(" ")[0] + ".",
+    "Sex on file: " + (member.sex === "F" ? "female" : member.sex === "M" ? "male" : "not given") + ". Height and age are not on file: ask if you need them.",
+    "Calories hidden for this person: " + (hide ? "yes" : "no") + ".",
+  ];
+  if (t) {
+    lines.push("Current daily targets: " + t.kcal + " kcal, " + t.protein_g + "g protein, " + t.carbs_g + "g carbs, " + t.fat_g + "g fat.");
+    lines.push("Goal weight: " + (t.goal_weight_kg ? t.goal_weight_kg + " kg" : "none set") + "; weekly pace: " + (t.weekly_rate_kg ? t.weekly_rate_kg + " kg a week" : "none set") + ".");
+  } else {
+    lines.push("No daily targets set yet.");
+  }
+  const w = stats.weights || [];
+  if (member.hide_weight === "Y") lines.push("Weight tracking: hidden by this person, so don't ask about or mention their weight.");
+  else if (w.length) {
+    const last = w[w.length - 1];
+    const recent = w.slice(-8).map((x) => x.date + " " + x.kg + "kg").join(", ");
+    lines.push("Latest weight: " + last.kg + " kg on " + last.date + ". Recent weigh-ins: " + recent + ".");
+  } else lines.push("No weigh-ins logged yet.");
+  if (stats.kcal && stats.kcal.loggedDays) {
+    lines.push("Last 14 days: logged " + stats.kcal.loggedDays + " days, averaging " + stats.kcal.avg + " kcal on those days (target " + stats.kcal.target + "); protein under 90% of target on " + stats.kcal.proteinShortDays + " of them. Days they didn't log are unknown, not zero.");
+  } else lines.push("Last 14 days: nothing logged, so you don't know how they actually eat.");
+  return lines.join("\n");
+}
+
+function actionCopilot_(payload, member) {
+  requireCopilot_(member);
+  const history = cleanHistory_(payload.messages);
+  const date = validDate_(payload.date);
+  const context = copilotContext_(member, date);
+  const usageRow = reserveAi_(member, "copilot", TEXT_MODEL, { diamond: true });
+
+  const fail = () => userError_("ai_failed", "The copilot couldn't answer just now. Try again in a moment.");
+  let res;
+  try {
+    res = UrlFetchApp.fetch("https://api.anthropic.com/v1/messages", {
+      method: "post",
+      contentType: "application/json",
+      headers: { "x-api-key": prop_("ANTHROPIC_API_KEY"), "anthropic-version": "2023-06-01" },
+      payload: JSON.stringify({
+        model: TEXT_MODEL,
+        max_tokens: 1500,
+        system: [
+          { type: "text", text: COPILOT_SYSTEM_PROMPT },
+          { type: "text", text: context },
+        ],
+        output_config: { format: { type: "json_schema", schema: COPILOT_SCHEMA } },
+        messages: history,
+      }),
+      muteHttpExceptions: true,
+    });
+  } catch (err) {
+    recordUsage_(usageRow, null, "error", TEXT_MODEL);
+    throw fail();
+  }
+  let data = {};
+  try {
+    data = JSON.parse(res.getContentText());
+  } catch (err) {
+    data = {};
+  }
+  if (res.getResponseCode() !== 200 || data.stop_reason === "refusal" || data.stop_reason === "max_tokens") {
+    recordUsage_(usageRow, data.usage, res.getResponseCode() !== 200 ? "http_" + res.getResponseCode() : data.stop_reason, TEXT_MODEL);
+    console.error("Copilot error", res.getResponseCode(), JSON.stringify(data).slice(0, 500));
+    throw fail();
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse((data.content || []).find((b) => b.type === "text").text);
+  } catch (err) {
+    recordUsage_(usageRow, data.usage, "bad_json", TEXT_MODEL);
+    throw fail();
+  }
+  recordUsage_(usageRow, data.usage, "Y", TEXT_MODEL);
+
+  const proposal = cleanProposal_(parsed.proposal, targetsFor_(String(member.slug)));
+  return {
+    reply: String(parsed.reply || "").trim().slice(0, 1800),
+    proposal: proposal,
+    // A proposal the checks threw out: the reply may still talk about it, so say so.
+    proposalDropped: !!parsed.proposal && !proposal,
+    aiToday: aiToday_(member),
+  };
+}
+
+/** The person tapped Apply on a proposal: validated again here, then saved like their own edit. */
+function actionCopilotApply_(payload, member) {
+  requireCopilot_(member, false); // applying needs no AI call
+  const slug = String(member.slug);
+  const current = targetsFor_(slug);
+  const p = cleanProposal_(payload.proposal, current);
+  if (!p) throw userError_("bad_targets", "Those numbers didn't pass Fuel's checks, so nothing was changed.");
+  withLock_(() => {
+    const existing = readRows_("targets").find((t) => String(t.slug) === slug);
+    const row = {
+      slug: slug,
+      kcal: p.kcal,
+      protein_g: p.protein_g,
+      carbs_g: p.carbs_g,
+      fat_g: p.fat_g,
+      set_by: "client",
+      calc_inputs: "",
+      coach_approved: "",
+      updated_at: nowStamp_(),
+    };
+    if (p.change_goal) {
+      row.goal_weight_kg = p.goal_weight_kg || "";
+      row.weekly_rate_kg = p.weekly_rate_kg || "";
+    }
+    if (existing) updateRow_("targets", existing._row, row);
+    else appendRow_("targets", row);
+    recordTargetHistory_(slug, row, "copilot");
+  });
+  return { targets: targetsFor_(slug) };
 }
 
 // ---------------------------------------------------------------------------
