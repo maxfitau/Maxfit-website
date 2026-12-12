@@ -23,8 +23,11 @@
 
 /* Side-by-side only once there's real room for it (a laptop window, which
    is how Max actually uses this page — not a phone). Below this width
-   .builder__side just stacks under the form like any other section. */
-@media (min-width: 860px) {
+   .builder__side just stacks under the form like any other section. The
+   coach shell's sidebar takes 264px of a laptop window, so the form only has
+   room for the 340px panel beside it from 1180px up (a 1024-1179 window
+   stacks, like a tablet). */
+@media (min-width: 1180px) {
   .builder {
     max-width: 900px;
   }
@@ -1459,7 +1462,7 @@
   color: var(--dim);
 }
 
-@media (max-width: 859px) {
+@media (max-width: 1179px) {
   .builder__week {
     margin-top: 16px;
   }

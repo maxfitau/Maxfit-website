@@ -871,3 +871,28 @@ html[data-theme] .lib-chip.is-active {
 html[data-theme] .book__time {
   min-height: 44px;
 }
+
+/* ---------- Coach pages on a laptop (1024px and up) ----------
+   The 2.0 shell caps every page at one phone-width column. On a coach page that
+   sits beside the left sidebar, that left the builder's form squeezed to 240px
+   next to its muscle panel, and the bottom nav doubled up with the sidebar. So
+   here the page fills the room next to the sidebar, the sidebar does the
+   navigating, and the top bar lines up with the shell. */
+@media (min-width: 1024px) {
+  html[data-theme] body .coach-shell main.card {
+    max-width: none;
+  }
+
+  html[data-theme] body:has(.coach-shell) .bottom-nav {
+    display: none;
+  }
+
+  html[data-theme] body.has-nav:has(.coach-shell) {
+    padding-bottom: var(--s5);
+  }
+
+  html[data-theme] body:has(.coach-shell) .app-bar__inner {
+    max-width: 1280px;
+    padding: 0 var(--s5);
+  }
+}

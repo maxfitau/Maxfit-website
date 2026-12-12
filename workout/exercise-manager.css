@@ -75,7 +75,7 @@
   min-width: 0;
 }
 
-@media (min-width: 860px) {
+@media (min-width: 1180px) {
   .exm__layout {
     flex-direction: row;
     align-items: flex-start;
