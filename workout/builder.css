@@ -1464,3 +1464,29 @@
     margin-top: 16px;
   }
 }
+
+/* Rename hint under the workout name (2026-12-12): shown when a saved workout's name is edited. */
+.builder__rename {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--dim);
+  line-height: 1.5;
+}
+.builder__rename[hidden] {
+  display: none;
+}
+.builder__rename button {
+  font: inherit;
+  font-weight: 700;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 4px 10px;
+  margin: 6px 6px 0 0;
+  cursor: pointer;
+}
+.builder__rename button:active {
+  color: var(--red);
+  border-color: var(--red);
+}

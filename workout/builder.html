@@ -13,7 +13,7 @@
 <script src="../card/theme.js?v=20261210c"></script>
 <link rel="stylesheet" href="../card/styles.css?v=20261210c" />
 <link rel="stylesheet" href="../checkin.css?v=20261027b" />
-<link rel="stylesheet" href="builder.css?v=20261210c" />
+<link rel="stylesheet" href="builder.css?v=20261212a" />
 <link rel="stylesheet" href="exercise-picker.css?v=20261210c" />
 <link rel="stylesheet" href="exercise-manager.css?v=20261106a" />
 <link rel="stylesheet" href="../card/coach-shell.css?v=20261210c" />
@@ -64,6 +64,11 @@
         <span class="card__label">Workout Name</span>
         <input class="picker__input" id="workoutNameInput" type="text" placeholder="e.g. Push, Pull, Legs" list="workoutNameOptions" autocomplete="off" />
         <div class="builder__chips" id="existingWorkoutChips"></div>
+        <p class="builder__rename" id="renameHint" hidden>
+          <span data-rename-text></span>
+          <button type="button" data-rename-copy>Make a copy instead</button>
+          <button type="button" data-rename-blank>Start blank</button>
+        </p>
       </div>
 
       <div class="builder__field">
@@ -130,7 +135,7 @@
 <script src="../card/sheet.js?v=20261210a"></script>
 <script src="../card/muscle-map.js?v=20261107b"></script>
 <script src="heatmap.js?v=20261109a"></script>
-<script src="builder.js?v=20261117a"></script>
+<script src="builder.js?v=20261212a"></script>
 <script src="exercise-picker.js?v=20261107b"></script>
 <script src="exercise-manager.js?v=20261107b"></script>
 <script src="../card/icons.js?v=20261210c"></script>

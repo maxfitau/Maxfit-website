@@ -1894,10 +1894,48 @@ async function persistChipOrder_() {
   });
 }
 
+/**
+ * Renaming (2026-12-12). Edit the name of a saved workout and Save renames it,
+ * instead of the old behaviour (typing a new name wiped the rows, so a rename
+ * meant rebuilding the whole workout). loadedName_ is the saved workout that's
+ * open; renameMode_ is what a different typed name means: "rename" (default),
+ * "copy" (keep the old one too) or blank (handled by clearing the form).
+ * No backend change: Save writes the new name, then deletes the old one.
+ */
+let loadedName_ = "";
+let renameMode_ = "rename";
+
+/** The saved name being renamed, or "" when the typed name isn't a rename. */
+function pendingRenameFrom_() {
+  const typed = els.workoutNameInput.value.trim();
+  if (!loadedName_ || !typed || typed === loadedName_) return "";
+  const other = clientWorkouts[typed.toLowerCase()];
+  if (other && typed.toLowerCase() !== loadedName_.toLowerCase()) return ""; // that's another workout: just open it
+  return loadedName_;
+}
+
+function updateRenameHint_() {
+  const from = pendingRenameFrom_();
+  const hint = document.getElementById("renameHint");
+  const copy = from && renameMode_ === "copy";
+  if (hint) {
+    hint.hidden = !from;
+    if (from) {
+      hint.querySelector("[data-rename-text]").textContent = copy
+        ? `Saving a copy called \u201c${els.workoutNameInput.value.trim()}\u201d. \u201c${from}\u201d stays as it is.`
+        : `Renaming \u201c${from}\u201d to \u201c${els.workoutNameInput.value.trim()}\u201d. Save to apply.`;
+      hint.querySelector("[data-rename-copy]").textContent = copy ? "Rename instead" : "Make a copy instead";
+    }
+  }
+  els.saveButton.textContent = from ? (copy ? "Save as copy" : "Save & rename") : "Save Workout";
+}
+
 function loadNamedWorkoutIntoRows(workoutName) {
   const key = workoutName.trim().toLowerCase();
   const workout = clientWorkouts[key];
   clearRows();
+  renameMode_ = "rename";
+  loadedName_ = workout && workout.exercises.length ? workout.name : "";
   if (workout && workout.exercises.length) {
     workout.exercises.forEach((exercise) => {
       if (exercise.blockType === "Rounds") {
@@ -1925,9 +1963,13 @@ function loadNamedWorkoutIntoRows(workoutName) {
     els.deleteButton.hidden = true;
   }
   renderChipsAndOptions();
+  updateRenameHint_();
 }
 
 els.clientSelect.addEventListener("change", async () => {
+  loadedName_ = "";
+  renameMode_ = "rename";
+  updateRenameHint_();
   els.workoutNameInput.value = "";
   clearRows();
   setSelectedDays([]);
@@ -1939,10 +1981,35 @@ els.clientSelect.addEventListener("change", async () => {
   addRow();
 });
 
+els.workoutNameInput.addEventListener("input", updateRenameHint_);
+
 els.workoutNameInput.addEventListener("change", () => {
   if (!els.clientSelect.value) return;
+  // A saved workout is open and the name was edited to something new: that's a
+  // rename, so keep the exercises on screen rather than loading a blank one.
+  if (pendingRenameFrom_()) {
+    updateRenameHint_();
+    return;
+  }
   loadNamedWorkoutIntoRows(els.workoutNameInput.value);
 });
+
+(function wireRenameHint_() {
+  const hint = document.getElementById("renameHint");
+  if (!hint) return;
+  hint.querySelector("[data-rename-copy]").addEventListener("click", () => {
+    renameMode_ = renameMode_ === "copy" ? "rename" : "copy";
+    updateRenameHint_();
+  });
+  hint.querySelector("[data-rename-blank]").addEventListener("click", () => {
+    // The old behaviour: a new name means a blank workout.
+    const typed = els.workoutNameInput.value;
+    loadedName_ = "";
+    loadNamedWorkoutIntoRows(typed);
+    els.workoutNameInput.value = typed;
+    updateRenameHint_();
+  });
+})();
 
 els.addButton.addEventListener("click", () => addRow());
 
@@ -1955,6 +2022,45 @@ if (els.weekToggle) {
       updateWeekPanel_();
     });
   });
+}
+
+const SAVED_TEXT_ = els.success ? els.success.textContent : "";
+
+/**
+ * Second half of a rename: the new name is already saved, so drop the old one
+ * and put the workout back in the old one's place in the order. A failure here
+ * leaves both workouts (never neither), and says so.
+ */
+async function finishRename_(clientSlug, oldName, newName, pin) {
+  const oldKey = oldName.toLowerCase();
+  const order = Array.from(els.chips.querySelectorAll(".builder__chip")).map((chip) => chip.dataset.workoutName);
+  const at = order.findIndex((n) => n.toLowerCase() === oldKey);
+  const placed = order.filter((n) => n.toLowerCase() !== oldKey && n.toLowerCase() !== newName.toLowerCase());
+  placed.splice(at < 0 ? placed.length : Math.min(at, placed.length), 0, newName);
+
+  const post = async (body) => {
+    const res = await fetch(APPS_SCRIPT_URL, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify({ pin, clientSlug, ...body }),
+    });
+    return res.json();
+  };
+
+  try {
+    if (oldKey !== newName.toLowerCase()) {
+      const del = await post({ action: "deleteWorkout", workoutName: oldName });
+      if (del.status !== "success") {
+        return { error: `Saved as \u201c${newName}\u201d, but couldn't remove the old \u201c${oldName}\u201d. Delete it by hand.` };
+      }
+      await editWorkoutRowsCopy_((copy) => removeWorkoutFromCopy_(copy, clientSlug, oldName));
+    }
+    const re = await post({ action: "reorderWorkouts", order: placed });
+    if (re.status === "success") await editWorkoutRowsCopy_((copy) => reorderWorkoutsInCopy_(copy, clientSlug, placed));
+  } catch (err) {
+    return { error: `Saved as \u201c${newName}\u201d, but couldn't finish the rename (no connection?). Check \u201c${oldName}\u201d is gone, and delete it if not.` };
+  }
+  return {};
 }
 
 els.saveButton.addEventListener("click", async () => {
@@ -2038,6 +2144,7 @@ els.saveButton.addEventListener("click", async () => {
   els.saveButton.textContent = "Saving…";
   els.error.hidden = true;
   els.success.hidden = true;
+  const renameFrom = renameMode_ === "rename" ? pendingRenameFrom_() : "";
 
   let result;
   try {
@@ -2050,31 +2157,40 @@ els.saveButton.addEventListener("click", async () => {
   } catch (err) {
     showError("Couldn't reach the server — check your connection and try again.");
     els.saveButton.disabled = false;
-    els.saveButton.textContent = "Save Workout";
+    updateRenameHint_();
     return;
   }
 
   if (result.status === "unauthorized") {
     handleUnauthorized_();
     els.saveButton.disabled = false;
-    els.saveButton.textContent = "Save Workout";
+    updateRenameHint_();
     return;
   }
 
   if (result.status !== "success") {
     showError(result.message || "Something went wrong — try again.");
     els.saveButton.disabled = false;
-    els.saveButton.textContent = "Save Workout";
+    updateRenameHint_();
     return;
   }
 
   rememberPin_(pin);
   els.pinRow.hidden = true;
   els.success.hidden = false;
+  els.success.textContent = SAVED_TEXT_;
   els.saveButton.disabled = false;
-  els.saveButton.textContent = "Save Workout";
+  updateRenameHint_();
   els.deleteButton.hidden = false;
   await editWorkoutRowsCopy_((copy) => saveWorkoutToCopy_(copy, clientSlug, workoutName, exercises, days, workoutNote));
+  if (renameFrom) {
+    const renamed = await finishRename_(clientSlug, renameFrom, workoutName, pin);
+    if (renamed.error) showError(renamed.error);
+    else els.success.textContent = `Renamed \u201c${renameFrom}\u201d to \u201c${workoutName}\u201d. Their card shows the new name next time they open it.`;
+  }
+  loadedName_ = workoutName;
+  renameMode_ = "rename";
+  updateRenameHint_();
   if (result.progressFlagSupported) {
     exercises.forEach((ex) => {
       if (typeof ex.hideFromProgress !== "boolean") return;
@@ -2145,6 +2261,8 @@ els.deleteButton.addEventListener("click", async () => {
   els.deleteButton.textContent = "Delete This Workout";
   els.deleteButton.hidden = true;
   els.workoutNameInput.value = "";
+  loadedName_ = "";
+  updateRenameHint_();
   clearRows();
   setSelectedDays([]);
   setWorkoutNote("");
