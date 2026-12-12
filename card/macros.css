@@ -2844,3 +2844,17 @@ body.is-fuel #panelFuel > .fuel-loading {
   gap: 8px;
   margin-top: 10px;
 }
+
+/* Client / Friend switch on the coach page (2026-12-12). */
+.coach-mode {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.coach-friends__hint--old {
+  color: var(--white);
+  border-left: 2px solid var(--red);
+  padding-left: 8px;
+}

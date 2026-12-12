@@ -124,6 +124,26 @@
     </div>`;
   }
 
+  /** One switch per person (2026-12-12): Client or Friend. */
+  function modeHtml(c) {
+    const m = c.mode || "client";
+    const legacy = m === "full" || m === "client_friends";
+    const on = (k) => (m === k ? "is-on" : "");
+    const text = {
+      client: "Fuel's guardrails apply. Normal monthly plans, or pay as you go at the standard price.",
+      friend: `No guardrails, full copilot. No subscription: ${c.friendDailyAi != null ? c.friendDailyAi : 10} free AI uses a day, then top-ups at friends price (${friendsPackText()}).`,
+      full: "Old setting: no guardrails and unlimited free AI use. Pick Client or Friend to tidy it up.",
+      client_friends: "Old setting: Fuel's guardrails with friends-price top-ups. Pick Client or Friend to tidy it up.",
+    }[m];
+    return `<div class="coach-mode" data-mode-for="${esc(c.slug)}">
+      <div class="fuel-seg" role="radiogroup" aria-label="Account type">
+        <button type="button" data-mode="client" class="${on("client")}" role="radio" aria-checked="${m === "client"}">Client</button>
+        <button type="button" data-mode="friend" class="${on("friend")}" role="radio" aria-checked="${m === "friend"}">Friend</button>
+      </div>
+      <span class="coach-friends__hint${legacy ? " coach-friends__hint--old" : ""}">${esc(text)}</span>
+    </div>`;
+  }
+
   function clientHtml(c) {
     const form = open[c.slug];
     const t = c.targets || {};
@@ -139,9 +159,7 @@
         ${c.lastScan ? `<span class="coach-client__meta">${esc(scanText(c.lastScan))}</span>` : ""}
         ${
           c.hasKey
-            ? `<label class="fuel-toggle">Full access, no client guardrails (only for people this can't come back on you — you, family) <input type="checkbox" data-exempt ${c.scopeExempt ? "checked" : ""} /></label>
-               <label class="fuel-toggle">Friends price <input type="checkbox" data-friends ${c.friendsPrice ? "checked" : ""} /></label>
-               <span class="coach-friends__hint">Top-ups at about cost (${esc(friendsPackText())}). Price only: their plan, daily uses and guardrails don't change.</span>`
+            ? modeHtml(c)
             : ""
         }
         ${goalHtml(c)}
@@ -149,7 +167,7 @@
         <div class="coach-actions">
           ${c.link ? '<button class="fuel-btn" type="button" data-a="copy">Copy link</button>' : '<button class="fuel-btn" type="button" data-a="issue">Create Fuel link</button>'}
           ${
-            c.hasKey && aiEnabled
+            c.hasKey && aiEnabled && c.mode !== "friend"
               ? [7, 30]
                   .map((d) => ["gold", "diamond"].map((t) => `<button class="fuel-btn fuel-btn--ghost" type="button" data-a="giveMonth" data-tier="${t}" data-days="${d}">Free ${d === 7 ? "week" : "month"} of ${TIER_NAMES[t]}</button>`).join(""))
                   .join("")
@@ -298,43 +316,25 @@
     });
   }
 
-  // Full access toggle (2026-11-09): only for a client Max trusts with the
-  // scope-of-practice limits off — himself, family, never a real client.
-  body.addEventListener("change", async (e) => {
-    // Friends price (2026-11-24): its own switch and its own column. It never touches Full access.
-    const friendsBox = e.target.closest("[data-friends]");
-    if (friendsBox) {
-      const slug = friendsBox.closest("[data-slug]").dataset.slug;
-      const c = clients.find((x) => x.slug === slug);
-      const want = friendsBox.checked;
-      friendsBox.disabled = true;
-      try {
-        await MacroApi.coach("coachSetFriendsPrice", pin, { slug: slug, on: want });
-        c.friendsPrice = want;
-        toast(want ? `${c.name} can now buy top-ups at friends price` : `${c.name} is back on standard top-up prices`);
-      } catch (err) {
-        friendsBox.checked = !want;
-        toast(err.message);
-      }
-      friendsBox.disabled = false;
-      return;
-    }
-    const exemptBox = e.target.closest("[data-exempt]");
-    if (exemptBox) {
-      const slug = exemptBox.closest("[data-slug]").dataset.slug;
-      const c = clients.find((x) => x.slug === slug);
-      const want = exemptBox.checked;
-      exemptBox.disabled = true;
-      try {
-        await MacroApi.coach("coachSetScopeExempt", pin, { slug: slug, exempt: want });
-        c.scopeExempt = want;
-        toast(want ? `${c.name} now has full access, no guardrails` : `${c.name} is back on Fuel's normal client limits`);
-      } catch (err) {
-        exemptBox.checked = !want;
-        toast(err.message);
-      }
-      exemptBox.disabled = false;
-      return;
+  // Client / Friend switch (2026-12-12). One action sets both stored flags together.
+  body.addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-mode]");
+    if (!btn) return;
+    const holder = btn.closest("[data-mode-for]");
+    const c = clients.find((x) => x.slug === holder.dataset.modeFor);
+    const want = btn.dataset.mode;
+    if (!c || c.mode === want) return;
+    holder.querySelectorAll("button").forEach((b) => (b.disabled = true));
+    try {
+      await MacroApi.coach("coachSetMode", pin, { slug: c.slug, mode: want });
+      c.mode = want;
+      c.scopeExempt = want === "friend";
+      c.friendsPrice = want === "friend";
+      toast(want === "friend" ? `${c.name} is a Friend: no guardrails, friends-price top-ups` : `${c.name} is a Client: Fuel's guardrails and standard plans`);
+      render();
+    } catch (err) {
+      holder.querySelectorAll("button").forEach((b) => (b.disabled = false));
+      toast(err.message);
     }
   });
 

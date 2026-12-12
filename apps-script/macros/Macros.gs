@@ -84,7 +84,7 @@
  * or change rows carrying their own id.
  */
 
-const MACROS_VERSION = "2026-12-12b";
+const MACROS_VERSION = "2026-12-12c";
 const TIMEZONE = "Australia/Sydney";
 const MAIN_SESSIONS_GID = 1169726169; // "Sessions Remaining" in the CRM sheet
 const CARD_URL = "https://maxfit.now/card/";
@@ -312,6 +312,7 @@ const COACH_ACTIONS = {
   coachGiveMonth: actionCoachGiveMonth_,
   coachSetScopeExempt: actionCoachSetScopeExempt_,
   coachSetFriendsPrice: actionCoachSetFriendsPrice_,
+  coachSetMode: actionCoachSetMode_,
   coachApproveFriendsPack: actionCoachApproveFriendsPack_,
   coachAddCredits: actionCoachAddCredits_,
   coachSyncStripe: actionCoachSyncStripe_,
@@ -703,11 +704,44 @@ function creditsLeft_(slug, usageRows, creditRows) {
 // either, not only the advice itself.
 const EXEMPT_DAILY_AI = 999;
 
+// Friend (2026-12-12): Max's one switch per person is Client or Friend (coachSetMode).
+//   Client: Fuel's guardrails (Cert IV in Fitness scope), the normal plans and pay as you go.
+//   Friend: no guardrails, the full copilot, NO subscription; a small free daily allowance, then
+//           friends-price pay as you go. Stored as scope_exempt = Y AND friends_price = Y.
+// Someone with only scope_exempt = Y (set before this) keeps the old unlimited free access until
+// Max picks Client or Friend for them, so nothing changes under anyone's feet.
+const FRIEND_DAILY_AI_DEFAULT = 10;
+
+function isFriend_(member) {
+  return String(member.scope_exempt) === "Y" && String(member.friends_price) === "Y";
+}
+
+function friendDailyAi_() {
+  const raw = prop_("FRIEND_DAILY_AI"); // Script Property, optional; unset means the default
+  if (raw === null || raw === undefined || String(raw).trim() === "") return FRIEND_DAILY_AI_DEFAULT;
+  const n = Math.round(Number(raw));
+  return n >= 0 && n <= 500 ? n : FRIEND_DAILY_AI_DEFAULT;
+}
+
+/** "client", "friend", or "full" / "client_friends" for the old half-settings. */
+function memberMode_(member) {
+  const exempt = String(member.scope_exempt) === "Y";
+  const friends = String(member.friends_price) === "Y";
+  if (exempt && friends) return "friend";
+  if (exempt) return "full";
+  if (friends) return "client_friends";
+  return "client";
+}
+
 /** { tier, used, limit, left, credits } for the meter on the card. */
 function aiToday_(member) {
   const slug = String(member.slug);
   const rows = readRows_("usage");
   const used = aiUsedToday_(slug, rows);
+  if (isFriend_(member)) {
+    const limit = friendDailyAi_();
+    return { tier: "diamond", used: used, limit: limit, left: Math.max(0, limit - used), credits: creditsLeft_(slug, rows) };
+  }
   if (String(member.scope_exempt) === "Y") {
     return { tier: "diamond", used: used, limit: EXEMPT_DAILY_AI, left: Math.max(0, EXEMPT_DAILY_AI - used), credits: creditsLeft_(slug, rows) };
   }
@@ -789,12 +823,15 @@ function planPayload_(member) {
     };
     aiPerDay[tier] = dailyAiFor_(tier);
   });
+  const friend = isFriend_(member);
+  if (friend) Object.keys(links).forEach((tier) => (links[tier] = { month: "", year: "" })); // no subscription for a Friend
   return Object.assign({}, planFor_(member), {
+    friend: friend,
     links: links,
-    portalUrl: prop_("STRIPE_PORTAL_LINK") || "",
+    portalUrl: friend ? "" : prop_("STRIPE_PORTAL_LINK") || "",
     aiPerDay: aiPerDay,
     credits: creditsLeft_(slug),
-    packs: CREDIT_PACKS.map((pack) => ({ uses: pack.uses, price: pack.price, url: upgradeUrl_(slug, pack.prop) })).filter((pack) => pack.url),
+    packs: friend ? [] : CREDIT_PACKS.map((pack) => ({ uses: pack.uses, price: pack.price, url: upgradeUrl_(slug, pack.prop) })).filter((pack) => pack.url),
     // Only someone Max switched on ever receives these links.
     friendsPacks: member.friends_price === "Y"
       ? friendsPacks_().map((pack) => ({ uses: pack.uses, price: pack.price, url: upgradeUrl_(slug, pack.prop) })).filter((pack) => pack.url)
@@ -1648,6 +1685,8 @@ function actionCoachList_() {
       plan: planFor_(m),
       scopeExempt: m.scope_exempt === "Y",
       friendsPrice: m.friends_price === "Y",
+      mode: memberMode_(m),
+      friendDailyAi: friendDailyAi_(),
     });
   });
   targets.forEach((t) => {
@@ -2606,6 +2645,24 @@ function actionCoachSetScopeExempt_(payload) {
     const exempt = payload.exempt ? "Y" : "N";
     updateRow_("members", member._row, { scope_exempt: exempt });
     return { slug: slug, scopeExempt: exempt === "Y" };
+  });
+}
+
+/**
+ * The one switch (2026-12-12): Client or Friend. Sets both stored flags together,
+ * so the two can't drift apart: Friend = full access with no guardrails AND friends price,
+ * Client = Fuel's normal guardrails and standard plans and top-ups.
+ */
+function actionCoachSetMode_(payload) {
+  const slug = slugify_(payload.slug);
+  const mode = String(payload.mode || "");
+  if (mode !== "client" && mode !== "friend") throw userError_("bad_mode", "Pick Client or Friend.");
+  return withLock_(() => {
+    const member = readRows_("members").find((m) => String(m.slug) === slug);
+    if (!member) throw userError_("no_member", "Create this client's Fuel link first.");
+    const on = mode === "friend" ? "Y" : "N";
+    updateRow_("members", member._row, { scope_exempt: on, friends_price: on });
+    return { slug: slug, mode: mode };
   });
 }
 

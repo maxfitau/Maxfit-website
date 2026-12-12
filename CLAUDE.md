@@ -560,7 +560,14 @@ Build one phase at a time. **Stop after each phase for Max to test.** At the end
 
 ## Fuel copilot and workout rename (built 2026-12-12)
 
-**Fuel copilot** (Macros.gs `2026-12-12b`, card/macros.js `20261212b`): for members with `scope_exempt = Y` ("Full access, no client guardrails": Max, family, friends he trusts) the Q&A button reads "Copilot" and talks like a nutritionist. Everyone else keeps the plain Food Q&A, and `copilot` / `copilotApply` refuse (`copilot_off`) unless `scope_exempt` is Y. The `friends_price` flag is a different, price-only switch and does not unlock it.
+**Client / Friend switch** (Macros.gs `2026-12-12c`, coach.js `20261212a`, macros.js `20261212c`): one switch per person on the coach Fuel page replaces the two checkboxes. `coachSetMode` sets both stored flags together.
+- **Client** (`scope_exempt` N, `friends_price` N): Fuel's guardrails (Cert IV in Fitness scope), normal monthly plans, or standard pay as you go.
+- **Friend** (`scope_exempt` Y and `friends_price` Y): no guardrails, the full copilot, NO subscription (no plan cards, no standard packs, no billing portal). A small free daily allowance (Script Property `FRIEND_DAILY_AI`, default 10; 0 = none), then friends-price pay as you go. Running out opens a friends-only top-up sheet.
+- Old half-settings are left alone and labelled on the coach page: exempt-only ("full", still 999 free uses a day, so Max himself keeps working) and friends-price-only ("client_friends"). Picking Client or Friend tidies them. To keep a Friend free of charge, give them credits with "Add AI uses".
+- `friendsPacks` and the unapproved-friends-pack flow are unchanged. `coachSetScopeExempt` and `coachSetFriendsPrice` still exist but the coach page no longer calls them.
+- Tests (scratchpad): mode_backend.py (29), mode_ui.py (14), friend_ui.py (5).
+
+**Fuel copilot** (Macros.gs `2026-12-12b`, card/macros.js `20261212b`): for members with `scope_exempt = Y` (Friends, plus the old full-access setting) the Q&A button reads "Copilot" and talks like a nutritionist. Everyone else keeps the plain Food Q&A, and `copilot` / `copilotApply` refuse (`copilot_off`) unless `scope_exempt` is Y. The `friends_price` flag is a different, price-only switch and does not unlock it.
 - `actionCopilot_` sends their targets, goal weight and pace, recent weigh-ins (not if hide_weight) and the last 14 days of eating. The reply can carry a `proposal` (new kcal and macros, optionally goal weight and weekly pace). It changes NOTHING until they tap Apply.
 - `cleanProposal_` runs on the model's output and again in `actionCopilotApply_` (the phone is never trusted): never under 1,200 kcal, never more than 30% below today's target in one step, pace within 1 kg a week, macros that don't add up are fixed through carbs. A dropped proposal tells the person why. Applying writes the targets as the person's own edit and logs "copilot" in Target History.
 - Disordered-eating safety net kept in the prompt (no numbers, no proposal, Butterfly line). Hidden calories: the reply avoids kcal and the card hides the kcal row.

@@ -1120,6 +1120,7 @@
   function planText() {
     const p = state.plan;
     if (!state.aiEnabled || !p) return "";
+    if (p.friend) return "Friend" + (credits() > 0 ? " · pay as you go" : "");
     const name = TIER_NAMES[tier()] || "Gold";
     if (p.kind === "paid") {
       const yearly = p.interval === "year" ? " · yearly" : "";
@@ -1412,9 +1413,46 @@
    */
   let plansInterval = null; // the Monthly / Yearly switch while the sheet is open
 
+  /** A Friend (2026-12-12) has no plans to buy: a few free uses a day, then friends-price top-ups. */
+  function openFriendTopUp(opts) {
+    const p = state.plan || {};
+    const packs = p.friendsPacks || [];
+    const n = credits();
+    const sub = opts.reason === "limit" ? opts.message || "That's all your free AI uses for today." : "You get a few free AI uses a day. Top up when you want more.";
+    openSheet(
+      `<h2 class="fuel-sheet__title" id="fuelSheetTitle">AI uses</h2>
+       <p class="fuel-sheet__sub">${esc(sub)}</p>
+       <div class="fuel-plans">
+         <div class="fuel-plan-card fuel-plan-card--payg">
+           <div class="fuel-plan-card__head"><span class="fuel-tier fuel-tier--payg">Friends price</span><span class="fuel-plan-card__price">One-off</span></div>
+           <p><b>No subscription.</b> Top-ups at about cost. Your free daily uses go first, then these, and they don't expire.</p>
+           ${n ? `<span class="fuel-plan-card__badge">You have ${n} AI use${n === 1 ? "" : "s"}</span>` : ""}
+           ${
+             packs.length
+               ? `<div class="fuel-packs">${packs
+                   .map((pk) => `<a class="fuel-btn fuel-pack" href="${esc(pk.url)}" target="_blank" rel="noopener" data-upgrade><b>${esc(pk.price)}</b><span>${esc(pk.uses)} AI uses</span></a>`)
+                   .join("")}</div>`
+               : '<p class="fuel-error">Top-ups open soon. Ask Max.</p>'
+           }
+         </div>
+       </div>
+       <button class="fuel-btn fuel-btn--quiet" type="button" data-refresh>Already paid? Tap to refresh</button>`,
+      (body) => {
+        body.addEventListener("click", (e) => {
+          if (e.target.closest("[data-upgrade]")) state.awaitingUpgrade = true;
+        });
+        body.querySelector("[data-refresh]").addEventListener("click", (e) => refreshPlan(e.target));
+      }
+    );
+  }
+
   function openUpsell(opts) {
     opts = opts || {};
     const p = state.plan || {};
+    if (p.friend) {
+      openFriendTopUp(opts);
+      return;
+    }
     const t = tier();
     const paying = p.kind === "paid";
     const perDay = p.aiPerDay || { gold: 5, diamond: 20 };

@@ -111,6 +111,7 @@ Stripe moves its menus around. If you can't find something, type its name ("Paym
 | `STRIPE_FRIENDS_160_LINK` | friends price: the $5 (160 AI uses) link, price lookup key `fuel_friends_160`. Only people with **Friends price** switched on (coach page) ever see it |
 | `STRIPE_FRIENDS_330_LINK` | friends price: the $10 (330 AI uses) link, price lookup key `fuel_friends_330` |
 | `FRIENDS_PACK_USES` | optional: the two friends pack sizes the card shows, e.g. `160,330`. Change it when you make new friends prices (what's added always comes from the lookup key) |
+| `FRIEND_DAILY_AI` | optional: free AI uses a day for someone set to Friend on the coach page (default `10`, `0` = none). After that they use friends-price top-ups |
 | `USD_TO_AUD` | optional: for `friendsPackBreakEven()`, default `1.55` |
 | `NOTIFY_EMAIL` | optional: where the "friends pack bought by someone not on friends price" email goes (default: the account that owns this script) |
 
