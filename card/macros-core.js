@@ -331,11 +331,36 @@ const MacroCore = (function () {
    */
   function targetOn(history, date) {
     let best = null;
+    let dayOnly = null;
     (history || []).forEach((h) => {
+      // A one-day change (the copilot's "today only"): the latest one for that date wins.
+      if (h.only_date) {
+        if (String(h.only_date) === date && num_(h.kcal) > 0) dayOnly = h;
+        return;
+      }
       if (isYmd_(h.effective_date) && h.effective_date <= date && (!best || h.effective_date >= best.effective_date)) best = h;
     });
-    return best && num_(best.kcal) > 0 ? best : null;
+    if (dayOnly) return Object.assign({}, dayOnly, { day_type: "custom" });
+    if (!best || num_(best.kcal) <= 0) return null;
+    // Rest days (2026-12-13): the same row can carry separate numbers for the weekdays Max or the
+    // person calls rest days, e.g. "sun,wed". Past days keep the pattern that applied to them.
+    if (num_(best.rest_kcal) > 0 && String(best.rest_days || "").toLowerCase().split(",").map((s) => s.trim()).indexOf(WEEKDAY_CODES[new Date(utcOf_(date)).getUTCDay()]) >= 0) {
+      return Object.assign({}, best, {
+        kcal: num_(best.rest_kcal),
+        protein_g: num_(best.rest_protein_g),
+        carbs_g: num_(best.rest_carbs_g),
+        fat_g: num_(best.rest_fat_g),
+        day_type: "rest",
+      });
+    }
+    return best;
   }
+
+  function weekdayName(ymd) {
+    return ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][new Date(utcOf_(ymd)).getUTCDay()];
+  }
+
+  const WEEKDAY_CODES = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
   function isGreenDay(totals, target) {
     if (!target || !totals) return false;
@@ -886,6 +911,7 @@ const MacroCore = (function () {
     GREEN_DAYS_FOR_PUNCH: GREEN_DAYS_FOR_PUNCH,
     mondayOf: mondayOf,
     targetOn: targetOn,
+    weekdayName: weekdayName,
     isGreenDay: isGreenDay,
     weekSummary: weekSummary,
     movingAverage: movingAverage,

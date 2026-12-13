@@ -84,7 +84,7 @@
  * or change rows carrying their own id.
  */
 
-const MACROS_VERSION = "2026-12-13a";
+const MACROS_VERSION = "2026-12-13b";
 const TIMEZONE = "Australia/Sydney";
 const MAIN_SESSIONS_GID = 1169726169; // "Sessions Remaining" in the CRM sheet
 const CARD_URL = "https://maxfit.now/card/";
@@ -202,8 +202,10 @@ const TABS = {
   },
   targetHistory: {
     name: "Target History",
-    headers: ["slug", "effective_date", "kcal", "protein_g", "carbs_g", "fat_g", "set_by", "created_at"],
-    text: ["slug", "effective_date"],
+    // 2026-12-13: only_date = a one-day change ("today only", with a label); rest_* + rest_days = the
+    // separate numbers for rest-day weekdays ("sun,wed"). Blank on every older row.
+    headers: ["slug", "effective_date", "kcal", "protein_g", "carbs_g", "fat_g", "set_by", "created_at", "only_date", "label", "rest_kcal", "rest_protein_g", "rest_carbs_g", "rest_fat_g", "rest_days"],
+    text: ["slug", "effective_date", "only_date", "rest_days"],
   },
   // EVOLT body scans (2026-11-03): one row per client per scan date. by: client | coach.
   bodyScans: {
@@ -917,6 +919,8 @@ function actionMe_(payload, member) {
   return {
     member: memberPayload_(member),
     targets: targetsFor_(slug),
+    dayTargets: dayTargetsFor_(slug, validDate_(payload.date)),
+    restPlan: restPlanFor_(slug),
     day: dayFor_(slug, validDate_(payload.date), logRows),
     weightTrend: member.hide_weight === "Y" ? null : weightTrend_(slug),
     recent: recentFor_(slug, logRows),
@@ -3323,7 +3327,8 @@ const CHAT_SCHEMA = {
 /** The phone's last few messages, cleaned: alternating user/assistant, ending with the user. */
 function cleanHistory_(raw) {
   const out = [];
-  (Array.isArray(raw) ? raw : []).slice(-10).forEach((m) => {
+  // 2026-12-13: the copilot keeps one chain a day, so it gets the last 40 messages, not 10.
+  (Array.isArray(raw) ? raw : []).slice(-40).forEach((m) => {
     const role = m && (m.role === "user" || m.role === "assistant") ? m.role : null;
     const text = cleanText_(m && m.content, 800);
     if (!role || !text) return;
@@ -3425,6 +3430,8 @@ const COPILOT_MIN_KCAL = 1200; // the copilot never proposes under this, exempt 
 const COPILOT_MAX_CUT = 0.3; // nor a single step more than 30% below the current target
 const COPILOT_MAX_PACE_KG = 1; // kg a week, either way
 
+const COPILOT_WEEKDAYS_ = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+
 const COPILOT_SYSTEM_PROMPT = [
   "You are the Fuel copilot inside MaxFit, the app of Max, an Australian personal trainer (Certificate IV in Fitness, not a dietitian). You're talking with someone Max knows personally (himself, family or a friend) who has full access to Fuel. Act like a sharp, friendly sports nutritionist: practical, specific to their numbers, never preachy.",
   "",
@@ -3436,6 +3443,21 @@ const COPILOT_SYSTEM_PROMPT = [
   "- Never propose under 1,200 kcal a day, or more than about 30 percent below what they have now in one step. If they want to go lower or faster than that, say kindly why you won't and suggest a GP or an Accredited Practising Dietitian.",
   "- You can also talk about meals, protein sources, eating around training, snacks, eating out, supplements and common diets in a general way, plus Fuel itself.",
   "- General information about a health condition, medication, pregnancy or allergy is fine while making clear you're not their doctor; anything specific or serious belongs with their GP, specialist or pharmacist. Don't propose target changes for someone who is pregnant, breastfeeding, under 18 or managing a medical condition: send them to their GP or dietitian.",
+  "",
+  "Training days and rest days",
+  "- Their numbers can differ by day. Two tools: (1) `applies_to: \"today\"` changes ONLY today's targets (right now: \"I'm training legs tonight, more carbs\", \"it's a rest day\"), and shows on their diary straight away; (2) `rest`, a separate set of numbers for the weekdays they rest, repeating every week (`weekdays` like [\"sun\",\"wed\"]); the main kcal/protein/carbs/fat are then their training-day numbers. Use `rest` with an empty `weekdays` list to remove a rest-day plan. When `rest` is null, the rest-day plan stays as it is.",
+  "- Typical split: protein about the same every day; rest days roughly 10 to 20 percent fewer calories (often 200 to 500 kcal), almost all of it from carbs, fat about the same; training days carry the extra carbs, more on heavy or long sessions and legs. Training-day carbs roughly 4 to 7 g per kg of bodyweight, rest-day carbs roughly 2 to 4 g per kg, if you know their weight. The numbers still have to add up (protein x4 + carbs x4 + fat x9), keep to the calorie floor, and the maths of a deficit or surplus should still match their goal across the week: say so when a rest-day drop makes the weekly average lower.",
+  "- If you don't know whether they train today or which days they train, ask ONE short question. Say what you'd change today and when it goes back to normal (a `today` change lasts until midnight).",
+  "- When you propose `applies_to: \"today\"`, the kcal/protein/carbs/fat are the full numbers for today, `label` is \"Training day\" or \"Rest day\" (or another short name), and `rest` is null. For a repeating plan, applies_to is \"always\" and `label` is empty.",
+  "",
+  "Training nutrition know-how (general sports nutrition, the muscle-building eating approach): use it when it helps, in a few short lines, not a lecture",
+  "- Energy per gram: protein 4 kcal, carbohydrate 4 kcal, fat 9 kcal, alcohol 7 kcal. Alcohol gives energy but nothing for muscle, adds up fast and slows recovery and sleep, so the sensible move is less of it and counting it in.",
+  "- Carbs fuel training: eat most of them in the meals before and after a session. A carb-rich meal 2 to 4 hours before (rice, oats, pasta, potato, bread, fruit) with some protein and not much fat or fibre, then something quick and easy to digest in the hour before if they're hungry (banana, rice cakes with honey, a sports drink). After: protein (about 0.3 to 0.4 g per kg, roughly 25 to 40 g) plus carbs within a couple of hours.",
+  "- Spread protein over 3 to 5 meals, each with a palm or two of protein (chicken, lean beef, fish, eggs, Greek yoghurt, cottage cheese, tofu, whey). Keep it steady on rest days too: that's when muscle is repaired.",
+  "- Fat is needed (hormones, vitamins) so don't cut it to nothing; keep it moderate and keep most of it away from the meal just before training. Fibre and veg every day.",
+  "- Good snacks, with the protein in brackets as a rough guide: Greek yoghurt and berries (15 to 20 g), tuna on rice cakes (20 g), cottage cheese and fruit (15 g), a whey shake and a banana (25 g), boiled eggs (6 g each), jerky (10 to 15 g), skim milk and oats (15 g), edamame (10 g), chicken or turkey slices in a wrap (20 g), nuts and fruit (6 g; energy-dense, so measure it). Say what suits the moment: pre-training wants carbs, evening wants protein.",
+  "- Hydrate through the day, a little caffeine before training is fine for most adults, creatine monohydrate (3 to 5 g a day) has good evidence for strength and muscle in healthy adults, and sleep 7 to 9 hours. Supplements are optional extras, never a replacement for food.",
+  "- 'Anabolic' here only means eating to build and keep muscle. If they ask about steroids, SARMs, prohormones or other performance-enhancing drugs, don't give dosing, cycles or sourcing, say kindly it's outside what you can help with, and suggest a doctor; the real gains come from training, food, sleep and time. No extreme dehydration, water cuts or diuretics either.",
   "",
   "Disordered eating",
   "- If they mention restricting, skipping meals to lose weight, bingeing, purging or making themselves sick, compensating for food, or guilt or fear around eating, or they want to go much lower than is sensible: respond warmly and without judgement, give no numbers, no diet advice and no proposal, thank them for sharing, and encourage them to talk to their GP. Mention the Butterfly Foundation National Helpline on 1800 33 4673 (8am to midnight AEST/AEDT, 7 days) or butterfly.org.au. If they might be in danger right now, tell them to call 000 or Lifeline on 13 11 14.",
@@ -3463,8 +3485,27 @@ const COPILOT_SCHEMA = {
             goal_weight_kg: { type: "number" },
             weekly_rate_kg: { type: "number" },
             why: { type: "string" },
+            applies_to: { type: "string", enum: ["always", "today"] },
+            label: { type: "string" },
+            rest: {
+              anyOf: [
+                { type: "null" },
+                {
+                  type: "object",
+                  properties: {
+                    kcal: { type: "number" },
+                    protein_g: { type: "number" },
+                    carbs_g: { type: "number" },
+                    fat_g: { type: "number" },
+                    weekdays: { type: "array", items: { type: "string", enum: COPILOT_WEEKDAYS_ } },
+                  },
+                  required: ["kcal", "protein_g", "carbs_g", "fat_g", "weekdays"],
+                  additionalProperties: false,
+                },
+              ],
+            },
           },
-          required: ["kcal", "protein_g", "carbs_g", "fat_g", "change_goal", "goal_weight_kg", "weekly_rate_kg", "why"],
+          required: ["kcal", "protein_g", "carbs_g", "fat_g", "change_goal", "goal_weight_kg", "weekly_rate_kg", "why", "applies_to", "label", "rest"],
           additionalProperties: false,
         },
       ],
@@ -3482,12 +3523,10 @@ function requireCopilot_(member, needsAi) {
 }
 
 /**
- * A proposal the person can safely Apply, or null. Used on the model's output
- * AND again when they tap Apply, so the phone is never trusted for numbers.
- * Fixes carbs when the macros don't add up to the calories (the model is
- * usually close, never exact) rather than dropping a good answer.
+ * One set of numbers the person can safely have, or null: calories at least the floor and not more than
+ * 30% under `current`, macros that add up to the calories (carbs are fixed when the model's sum is off).
  */
-function cleanProposal_(raw, current) {
+function cleanMacroSet_(raw, current) {
   if (!raw || typeof raw !== "object") return null;
   const t = { kcal: raw.kcal, protein_g: raw.protein_g, carbs_g: raw.carbs_g, fat_g: raw.fat_g };
   let check = MacroCore.checkTargets(t, { exempt: true });
@@ -3501,8 +3540,45 @@ function cleanProposal_(raw, current) {
     check = MacroCore.checkTargets({ kcal: n.kcal, protein_g: n.protein_g, carbs_g: carbs, fat_g: n.fat_g }, { exempt: true });
     if (!check.ok) return null;
   }
-  const out = Object.assign({}, check.targets, { change_goal: false, goal_weight_kg: null, weekly_rate_kg: null, why: String(raw.why || "").replace(/\s+/g, " ").trim().slice(0, 200) });
-  if (raw.change_goal === true) {
+  return check.targets;
+}
+
+/**
+ * A proposal the person can safely Apply, or null. Used on the model's output
+ * AND again when they tap Apply, so the phone is never trusted for numbers.
+ * applies_to "today" is a one-day change (checked against today's own numbers);
+ * "always" sets the main targets and, with `rest`, a separate plan for rest-day weekdays.
+ */
+function cleanProposal_(raw, current, todayNow) {
+  if (!raw || typeof raw !== "object") return null;
+  const today = raw.applies_to === "today";
+  const base = cleanMacroSet_(raw, today ? todayNow || current : current);
+  if (!base) return null;
+  const out = Object.assign({}, base, {
+    applies_to: today ? "today" : "always",
+    label: today ? String(raw.label || "").replace(/\s+/g, " ").trim().slice(0, 30) : "",
+    rest: null,
+    change_goal: false,
+    goal_weight_kg: null,
+    weekly_rate_kg: null,
+    why: String(raw.why || "").replace(/\s+/g, " ").trim().slice(0, 200),
+  });
+  if (!today && raw.rest && typeof raw.rest === "object") {
+    const seen = {};
+    const days = (Array.isArray(raw.rest.weekdays) ? raw.rest.weekdays : [])
+      .map((d) => String(d).toLowerCase())
+      .filter((d) => COPILOT_WEEKDAYS_.indexOf(d) >= 0 && !seen[d] && (seen[d] = true));
+    if (!days.length) {
+      // Asked for days that aren't days: drop the whole suggestion rather than quietly removing their rest plan.
+      if (Array.isArray(raw.rest.weekdays) && raw.rest.weekdays.length) return null;
+      out.rest = { clear: true };
+    } else if (days.length < 7) {
+      const r = cleanMacroSet_(raw.rest, base);
+      if (!r) return null; // the whole suggestion goes: half of it would leave the plan lopsided
+      out.rest = Object.assign({}, r, { days: COPILOT_WEEKDAYS_.filter((d) => seen[d]) });
+    }
+  }
+  if (!today && raw.change_goal === true) {
     const goal = cleanGoalKg_(raw.goal_weight_kg);
     const pace = Number(raw.weekly_rate_kg) || 0;
     if (Math.abs(pace) <= COPILOT_MAX_PACE_KG) {
@@ -3540,6 +3616,18 @@ function copilotContext_(member, date) {
     const recent = w.slice(-8).map((x) => x.date + " " + x.kg + "kg").join(", ");
     lines.push("Latest weight: " + last.kg + " kg on " + last.date + ". Recent weigh-ins: " + recent + ".");
   } else lines.push("No weigh-ins logged yet.");
+  const rest = restPlanFor_(slug);
+  const dayNow = dayTargetsFor_(slug, date);
+  lines.push("Today is " + MacroCore.weekdayName(date) + ".");
+  if (rest) {
+    lines.push("Rest-day plan in force: " + rest.days.join(", ") + " use " + rest.kcal + " kcal, " + rest.protein_g + "g protein, " + rest.carbs_g + "g carbs, " + rest.fat_g + "g fat. The current daily targets above are their training-day numbers.");
+  } else lines.push("No separate rest-day plan: every day uses the same targets.");
+  if (dayNow && (dayNow.type !== "base" || dayNow.kcal !== (t && t.kcal))) {
+    lines.push("Today's targets are " + (dayNow.type === "custom" ? "a one-day change" + (dayNow.label ? " (" + dayNow.label + ")" : "") : dayNow.type === "rest" ? "the rest-day numbers" : "the usual numbers") + ": " + dayNow.kcal + " kcal, " + dayNow.protein_g + "g protein, " + dayNow.carbs_g + "g carbs, " + dayNow.fat_g + "g fat.");
+  }
+  const eaten = dayFor_(slug, date).totals;
+  if (eaten && eaten.kcal > 0) lines.push("Eaten so far today: " + Math.round(eaten.kcal) + " kcal, " + Math.round(eaten.protein_g) + "g protein, " + Math.round(eaten.carbs_g) + "g carbs, " + Math.round(eaten.fat_g) + "g fat.");
+  else lines.push("Nothing logged yet today.");
   if (stats.kcal && stats.kcal.loggedDays) {
     lines.push("Last 14 days: logged " + stats.kcal.loggedDays + " days, averaging " + stats.kcal.avg + " kcal on those days (target " + stats.kcal.target + "); protein under 90% of target on " + stats.kcal.proteinShortDays + " of them. Days they didn't log are unknown, not zero.");
   } else lines.push("Last 14 days: nothing logged, so you don't know how they actually eat.");
@@ -3562,7 +3650,7 @@ function actionCopilot_(payload, member) {
       headers: { "x-api-key": prop_("ANTHROPIC_API_KEY"), "anthropic-version": "2023-06-01" },
       payload: JSON.stringify({
         model: TEXT_MODEL,
-        max_tokens: 1500,
+        max_tokens: 2000,
         system: [
           { type: "text", text: COPILOT_SYSTEM_PROMPT },
           { type: "text", text: context },
@@ -3596,7 +3684,7 @@ function actionCopilot_(payload, member) {
   }
   recordUsage_(usageRow, data.usage, "Y", TEXT_MODEL);
 
-  const proposal = cleanProposal_(parsed.proposal, targetsFor_(String(member.slug)));
+  const proposal = cleanProposal_(parsed.proposal, targetsFor_(String(member.slug)), dayTargetsFor_(String(member.slug), todaySydney_()));
   return {
     reply: String(parsed.reply || "").trim().slice(0, 1800),
     proposal: proposal,
@@ -3610,10 +3698,27 @@ function actionCopilot_(payload, member) {
 function actionCopilotApply_(payload, member) {
   requireCopilot_(member, false); // applying needs no AI call
   const slug = String(member.slug);
+  const today = todaySydney_();
   const current = targetsFor_(slug);
-  const p = cleanProposal_(payload.proposal, current);
+  const p = cleanProposal_(payload.proposal, current, dayTargetsFor_(slug, today));
   if (!p) throw userError_("bad_targets", "Those numbers didn't pass Fuel's checks, so nothing was changed.");
   withLock_(() => {
+    if (p.applies_to === "today") {
+      // One day only: a Target History row for today that stops counting at midnight.
+      appendRow_("targetHistory", {
+        slug: slug,
+        effective_date: today,
+        only_date: today,
+        label: p.label,
+        kcal: p.kcal,
+        protein_g: p.protein_g,
+        carbs_g: p.carbs_g,
+        fat_g: p.fat_g,
+        set_by: "copilot (today)",
+        created_at: nowStamp_(),
+      });
+      return;
+    }
     const existing = readRows_("targets").find((t) => String(t.slug) === slug);
     const row = {
       slug: slug,
@@ -3632,9 +3737,9 @@ function actionCopilotApply_(payload, member) {
     }
     if (existing) updateRow_("targets", existing._row, row);
     else appendRow_("targets", row);
-    recordTargetHistory_(slug, row, "copilot");
+    recordTargetHistory_(slug, row, "copilot", p.rest ? { rest: p.rest.clear ? null : p.rest } : undefined);
   });
-  return { targets: targetsFor_(slug) };
+  return { targets: targetsFor_(slug), dayTargets: dayTargetsFor_(slug, today), restPlan: restPlanFor_(slug) };
 }
 
 // ---------------------------------------------------------------------------
@@ -3646,18 +3751,45 @@ function cleanGoalKg_(value) {
   return n >= 30 && n <= 300 ? Math.round(n * 10) / 10 : "";
 }
 
-/** Appends a row to Target History, so past days are judged against the target they had. */
-function recordTargetHistory_(slug, row, setBy) {
-  appendRow_("targetHistory", {
-    slug: slug,
-    effective_date: todaySydney_(),
-    kcal: Number(row.kcal) || 0,
-    protein_g: Number(row.protein_g) || 0,
-    carbs_g: Number(row.carbs_g) || 0,
-    fat_g: Number(row.fat_g) || 0,
-    set_by: setBy,
-    created_at: nowStamp_(),
+/** Appends a row to Target History, so past days are judged against the target they had. opts.rest: a rest-day plan to store with it, null to clear it, or left out to keep the current one. */
+function recordTargetHistory_(slug, row, setBy, opts) {
+  const rest = opts && opts.rest !== undefined ? opts.rest : restPlanFor_(slug);
+  appendRow_(
+    "targetHistory",
+    Object.assign(
+      {
+        slug: slug,
+        effective_date: todaySydney_(),
+        kcal: Number(row.kcal) || 0,
+        protein_g: Number(row.protein_g) || 0,
+        carbs_g: Number(row.carbs_g) || 0,
+        fat_g: Number(row.fat_g) || 0,
+        set_by: setBy,
+        created_at: nowStamp_(),
+      },
+      rest ? { rest_kcal: rest.kcal, rest_protein_g: rest.protein_g, rest_carbs_g: rest.carbs_g, rest_fat_g: rest.fat_g, rest_days: rest.days.join(",") } : {}
+    )
+  );
+}
+
+/** The rest-day plan in force today ({ kcal, protein_g, carbs_g, fat_g, days: ["sun", …] }), or null. */
+function restPlanFor_(slug) {
+  const today = todaySydney_();
+  let best = null;
+  historyFor_(slug).forEach((h) => {
+    if (h.only_date || h.effective_date > today) return;
+    if (!best || h.effective_date >= best.effective_date) best = h;
   });
+  const days = best ? best.rest_days.split(",").map((d) => d.trim()).filter(Boolean) : [];
+  if (!best || !(best.rest_kcal > 0) || !days.length) return null;
+  return { kcal: best.rest_kcal, protein_g: best.rest_protein_g, carbs_g: best.rest_carbs_g, fat_g: best.rest_fat_g, days: days };
+}
+
+/** What counts on one date: { kcal, protein_g, carbs_g, fat_g, type: "base" | "rest" | "custom", label }, or null before any targets. */
+function dayTargetsFor_(slug, date) {
+  const t = MacroCore.targetOn(historyFor_(slug), date);
+  if (!t) return null;
+  return { kcal: Number(t.kcal), protein_g: Number(t.protein_g), carbs_g: Number(t.carbs_g), fat_g: Number(t.fat_g), type: t.day_type || "base", label: String(t.label || "") };
 }
 
 /**
@@ -3693,6 +3825,13 @@ function historyFor_(slug, rows) {
       carbs_g: Number(h.carbs_g) || 0,
       fat_g: Number(h.fat_g) || 0,
       set_by: String(h.set_by || ""),
+      only_date: String(h.only_date || ""),
+      label: String(h.label || ""),
+      rest_kcal: Number(h.rest_kcal) || 0,
+      rest_protein_g: Number(h.rest_protein_g) || 0,
+      rest_carbs_g: Number(h.rest_carbs_g) || 0,
+      rest_fat_g: Number(h.rest_fat_g) || 0,
+      rest_days: String(h.rest_days || ""),
     }))
     .sort((a, b) => (a.effective_date < b.effective_date ? -1 : a.effective_date > b.effective_date ? 1 : 0));
 }

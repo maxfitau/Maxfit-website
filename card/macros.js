@@ -92,8 +92,10 @@
     plan: null, // { access, tier, kind, until, daysLeft, interval, links: { gold: { month, year }, … }, portalUrl, aiPerDay } from the server
     foods: [],
     moreIdeas: false,
-    chat: [], // Food Q&A messages, this visit only: { role, content } (+ copilot: proposal, id, applied, dismissed, note)
+    chat: [], // Food Q&A / copilot messages for today (kept on this phone until midnight): { role, content } (+ copilot: proposal, id, applied, dismissed, note)
     chatId: 0,
+    dayTargets: null,
+    restPlan: null,
     awaitingUpgrade: false,
     weightTrend: null, // { kg, date, change7 } from the server
     progress: null, // the last `progress` response
@@ -281,6 +283,8 @@
   function applyMe(data) {
     state.member = data.member;
     state.targets = data.targets;
+    state.dayTargets = data.dayTargets || null; // what counts on the day shown (rest day, one-day change), else null
+    state.restPlan = data.restPlan || null;
     state.day = data.day;
     state.recent = data.recent || [];
     state.favourites = data.favourites || [];
@@ -375,6 +379,7 @@
       const data = c.data;
       if (c.date !== MacroCore.sydneyDate()) {
         data.day = { date: state.viewDate, entries: [], totals: MacroCore.sumTotals([]) };
+        data.dayTargets = null; // it was worked out for another day
         if (data.aiToday) data.aiToday = Object.assign({}, data.aiToday, { used: 0, left: data.aiToday.limit });
       }
       return data;
@@ -489,9 +494,23 @@
     return `<div class="fx-week" role="group" aria-label="Pick a day">${days.join("")}</div>`;
   }
 
+  /** The numbers the shown day is judged against: a rest day or one-day change if there is one, else the main targets. */
+  function goalNow() {
+    const d = state.dayTargets;
+    return d && d.kcal > 0 ? Object.assign({}, state.targets || {}, d) : state.targets;
+  }
+
+  /** "Rest day" / "Training day · today only" next to the numbers, when they differ from the usual. */
+  function dayTagHtml() {
+    const d = state.dayTargets;
+    if (!d || d.type === "base") return "";
+    const name = d.type === "rest" ? "Rest day" : d.label || "Changed for today";
+    return `<p class="fx-daytag">${esc(name)}${d.type === "custom" ? " · today only" : ""}</p>`;
+  }
+
   /** The title row, week strip and today's numbers. `skeleton` draws the same shapes empty while the day loads, so nothing jumps when it arrives. */
   function headerHtml(skeleton) {
-    const g = skeleton ? null : state.targets;
+    const g = skeleton ? null : goalNow();
     const t = state.day && !skeleton ? state.day.totals : MacroCore.sumTotals([]);
     const hide = !skeleton && hideKcal();
     const main = hide
@@ -557,6 +576,7 @@
         </div>
         ${side}
       </section>
+      ${skeleton ? "" : dayTagHtml()}
       <section class="panel fx-macros" aria-label="Protein, carbohydrates and fat">${macros}</section>`;
   }
 
@@ -806,7 +826,7 @@
       </div>`;
     paintRings();
     // Home shows today's food too (home.js).
-    if (isToday()) document.dispatchEvent(new CustomEvent("maxfit:fuel", { detail: { targets: state.targets, day: state.day, member: state.member } }));
+    if (isToday()) document.dispatchEvent(new CustomEvent("maxfit:fuel", { detail: { targets: goalNow(), day: state.day, member: state.member } }));
   }
 
   /** The same layout, empty, while the day loads. */
@@ -2675,11 +2695,46 @@
 
   const CHAT_STARTERS = ["What's a good afternoon snack?", "How do I read a food label?", "What counts as a serve of vegetables?"];
   // The Fuel copilot (2026-12-12): Food Q&A for the people Max has given full access. It can propose new targets.
-  const COPILOT_STARTERS = ["I want to drop my calories a little", "Am I eating enough protein?", "How has my week looked?", "I want to build muscle"];
+  const COPILOT_STARTERS = [
+    "I'm training today, adjust my macros",
+    "It's a rest day, adjust my macros",
+    "Set lower calories on my rest days",
+    "What should I eat before a workout?",
+    "Good high-protein snacks?",
+    "How many calories in fat, carbs, protein and alcohol?",
+    "I want to drop my calories a little",
+    "Am I eating enough protein?",
+  ];
+
+  // One long chat a day (2026-12-13): the thread is kept on this phone and starts fresh at midnight (Sydney).
+  const CHAT_KEY = "maxfitChat";
+  function saveChat() {
+    try {
+      const keep = state.chat.filter((m) => !m.pending).slice(-60);
+      localStorage.setItem(CHAT_KEY, JSON.stringify({ id: MacroApi.identity().id, date: MacroCore.sydneyDate(), chat: keep }));
+    } catch (err) {
+      // Full or blocked storage: the chat just doesn't survive closing the app.
+    }
+  }
+  function restoreChat() {
+    if (state.chat.length) return;
+    try {
+      const c = JSON.parse(localStorage.getItem(CHAT_KEY) || "null");
+      if (!c || c.id !== MacroApi.identity().id || c.date !== MacroCore.sydneyDate() || !Array.isArray(c.chat)) {
+        if (c) localStorage.removeItem(CHAT_KEY);
+        return;
+      }
+      state.chat = c.chat.filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string");
+      state.chatId = state.chat.reduce((max, m) => Math.max(max, Number(m.id) || 0), 0);
+    } catch (err) {
+      // a damaged copy is ignored
+    }
+  }
   const COPILOT_INTRO = "Tell me what you're after and I'll look at your targets, weight and what you've been eating. If a change makes sense I'll suggest it, and nothing changes until you tap Apply.";
   const GUIDANCE_LINE = "General guidance only. See a dietitian for a personalised plan.";
 
   function chatHtml() {
+    restoreChat();
     if (!state.chat.length) {
       return `<p class="fuel-disclaimer">${
         scopeExempt() ? COPILOT_INTRO : "Ask general questions about healthy eating: the food groups and serves, reading labels, recipe and snack ideas, cooking and shopping tips, or how to use Fuel."
@@ -2702,21 +2757,29 @@
   /** The copilot's suggested targets next to today's, with Apply. Nothing changes until it's tapped. */
   function proposalHtml(m) {
     const p = m.proposal;
-    const cur = state.targets || {};
+    const today = p.applies_to === "today";
+    const cur = state.dayTargets || state.targets || {};
     const hide = hideKcal();
-    const rows = [
-      ["kcal", "Calories", ""],
-      ["protein_g", "Protein", "g"],
-      ["carbs_g", "Carbs", "g"],
-      ["fat_g", "Fat", "g"],
-    ]
-      .filter(([k]) => !(hide && k === "kcal"))
-      .map(([k, label, unit]) => {
-        const was = m.applied ? m.was && m.was[k] : cur[k];
-        const arrow = was != null && Number(was) !== Number(p[k]) ? `<s>${esc(Math.round(was))}</s> ` : "";
-        return `<li><span>${label}</span><b>${arrow}${esc(Math.round(p[k]))}${unit}</b></li>`;
-      })
-      .join("");
+    const DAY_NAMES = { mon: "Mon", tue: "Tue", wed: "Wed", thu: "Thu", fri: "Fri", sat: "Sat", sun: "Sun" };
+    const list = (set, was) =>
+      `<ul>${[
+        ["kcal", "Calories", ""],
+        ["protein_g", "Protein", "g"],
+        ["carbs_g", "Carbs", "g"],
+        ["fat_g", "Fat", "g"],
+      ]
+        .filter(([k]) => !(hide && k === "kcal"))
+        .map(([k, label, unit]) => {
+          const w = was ? was[k] : null;
+          const arrow = w != null && Number(w) !== Number(set[k]) ? `<s>${esc(Math.round(w))}</s> ` : "";
+          return `<li><span>${label}</span><b>${arrow}${esc(Math.round(set[k]))}${unit}</b></li>`;
+        })
+        .join("")}</ul>`;
+    const rest = p.rest && !p.rest.clear ? p.rest : null;
+    const title = today ? `${esc(p.label || "Today")} · today only` : rest ? "Training days" : "Suggested daily targets";
+    let body = list(p, m.applied ? m.was : cur);
+    if (rest) body += `<p class="fuel-proposal__title">Rest days · ${rest.days.map((d) => DAY_NAMES[d] || d).join(", ")}</p>${list(rest, null)}`;
+    else if (p.rest && p.rest.clear) body += `<p class="fuel-proposal__goal">Also removes your separate rest-day numbers.</p>`;
     let goal = "";
     if (p.change_goal) {
       const bits = [];
@@ -2728,8 +2791,8 @@
       ? `<p class="fuel-proposal__done">${MaxSvg("check", 16)} Applied</p>`
       : m.dismissed
         ? `<p class="fuel-proposal__done">Not applied</p>`
-        : `<div class="fuel-proposal__actions"><button class="fuel-btn" type="button" data-apply="${esc(String(m.id))}">Apply these</button><button class="fuel-btn fuel-btn--quiet" type="button" data-dismiss="${esc(String(m.id))}">Not now</button></div>`;
-    return `<div class="fuel-proposal"><p class="fuel-proposal__title">Suggested daily targets</p><ul>${rows}</ul>${goal}${p.why ? `<p class="fuel-proposal__why">${esc(p.why)}</p>` : ""}${foot}</div>`;
+        : `<div class="fuel-proposal__actions"><button class="fuel-btn" type="button" data-apply="${esc(String(m.id))}">${today ? "Use for today" : "Apply these"}</button><button class="fuel-btn fuel-btn--quiet" type="button" data-dismiss="${esc(String(m.id))}">Not now</button></div>`;
+    return `<div class="fuel-proposal"><p class="fuel-proposal__title">${title}</p>${body}${goal}${p.why ? `<p class="fuel-proposal__why">${esc(p.why)}</p>` : ""}${foot}</div>`;
   }
 
   function openChat() {
@@ -2767,7 +2830,7 @@
           paint();
           const history = state.chat
             .filter((m) => !m.pending && !m.error && !m.note)
-            .slice(-10)
+            .slice(-40)
             .map((m) => ({ role: m.role, content: m.content }));
           try {
             const data = await MacroApi.call(scopeExempt() ? "copilot" : "chat", { date: state.viewDate, messages: history }, { timeoutMs: 60000 });
@@ -2793,6 +2856,7 @@
           } finally {
             state.busy = false;
           }
+          saveChat();
           paint();
         };
         form.addEventListener("submit", (e) => {
@@ -2813,6 +2877,7 @@
           if (!msg || msg.applied || msg.dismissed) return;
           if (dismiss) {
             msg.dismissed = true;
+            saveChat();
             paint();
             return;
           }
@@ -2821,19 +2886,32 @@
           apply.disabled = true;
           apply.textContent = "Applying…";
           try {
-            const was = Object.assign({}, state.targets);
+            const was = Object.assign({}, state.dayTargets || state.targets);
             const data = await MacroApi.call("copilotApply", { proposal: msg.proposal });
             state.targets = data.targets;
+            state.restPlan = data.restPlan || null;
+            // The day on screen may not be today: ask the server what counts there now.
+            if (data.dayTargets === undefined) state.dayTargets = null; // an older backend: just the main targets
+            else if (isToday()) state.dayTargets = data.dayTargets;
+            else {
+              try {
+                const me = await MacroApi.call("me", { date: state.viewDate });
+                state.dayTargets = me.dayTargets || null;
+              } catch (err2) {
+                state.dayTargets = null;
+              }
+            }
             msg.applied = true;
             msg.was = was;
-            const t = data.targets;
+            const t = msg.proposal;
+            const nums = hideKcal() ? `${Math.round(t.protein_g)}g protein, ${Math.round(t.carbs_g)}g carbs, ${Math.round(t.fat_g)}g fat` : `${Math.round(t.kcal)} kcal, ${Math.round(t.protein_g)}g protein, ${Math.round(t.carbs_g)}g carbs, ${Math.round(t.fat_g)}g fat`;
             state.chat.push({
               role: "assistant",
               note: true,
-              content: hideKcal() ? `Targets updated: ${Math.round(t.protein_g)}g protein, ${Math.round(t.carbs_g)}g carbs, ${Math.round(t.fat_g)}g fat.` : `Targets updated: ${Math.round(t.kcal)} kcal, ${Math.round(t.protein_g)}g protein, ${Math.round(t.carbs_g)}g carbs, ${Math.round(t.fat_g)}g fat.`,
+              content: t.applies_to === "today" ? `Today's targets are now ${nums}. Tomorrow goes back to normal.` : `Targets updated: ${nums}${t.rest && !t.rest.clear ? ". Rest days are set too." : "."}`,
             });
             render();
-            toast("Targets updated");
+            toast(t.applies_to === "today" ? "Today's targets updated" : "Targets updated");
           } catch (err) {
             apply.disabled = false;
             apply.textContent = "Apply these";
@@ -2841,6 +2919,7 @@
           } finally {
             state.busy = false;
           }
+          saveChat();
           paint();
         });
         box.scrollTop = box.scrollHeight;

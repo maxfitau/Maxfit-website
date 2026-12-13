@@ -653,3 +653,17 @@ html[data-theme] #panelFuel .fx-tile__sub {
     font-size: 21px;
   }
 }
+
+/* Rest day / one-day change tag under the ring (2026-12-13). */
+.fx-daytag {
+  margin: -4px 0 10px;
+  align-self: flex-start;
+  display: inline-block;
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text-2);
+}
