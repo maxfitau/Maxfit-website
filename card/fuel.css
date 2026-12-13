@@ -737,3 +737,35 @@ html[data-theme] #panelFuel .fx-tile__sub {
 .fuel-check { display: flex; align-items: center; gap: 12px; min-height: 48px; margin-top: 8px; font-size: 16px; cursor: pointer; }
 .fuel-check[hidden] { display: none; }
 .fuel-check input { width: 22px; height: 22px; flex: none; accent-color: #e00000; }
+
+/* Logged meals as whole groups with a name, and swipe to delete (2026-12-15). */
+.fx-swipe { position: relative; overflow: hidden; }
+.fx-swipe__face { position: relative; background: var(--surface); touch-action: pan-y; transition: transform 0.18s ease; will-change: transform; }
+.fx-swipe.is-dragging .fx-swipe__face { transition: none; }
+.fx-swipe.is-removing { transition: opacity 0.18s ease; opacity: 0.4; }
+.fx-swipe__del {
+  position: absolute; top: 0; right: 0; bottom: 0; width: 88px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  padding: 0; font: 700 14px var(--font-body); color: #fff; background: #c40000; border: 0; cursor: pointer;
+}
+.fx-swipe__del:focus-visible { outline: 2px solid #fff; outline-offset: -4px; }
+
+/* the old bar-with-a-bin head is gone: a single food is its row, several are a named panel */
+.fx-log-card--single .fx-food { border-top: 0; }
+.fx-log-card__main {
+  display: flex; align-items: center; gap: var(--s3); width: 100%; min-height: 60px; padding: var(--s2) var(--s3);
+  font-family: var(--font-body); color: var(--text); text-align: left; background: none; border: 0; cursor: pointer;
+}
+.fx-log-card__text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.fx-log-card__title { font-size: 17px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fx-log-card__sub { font-size: 14px; color: var(--text-2); }
+.fx-log-card__total { font-size: 15px; font-weight: 700; margin-right: 0; }
+.fx-log-card__chev { display: flex; color: var(--text-2); transition: transform 0.2s ease; }
+.fx-log-card.is-open .fx-log-card__chev { transform: rotate(180deg); }
+.fx-log-card__items { border-top: 1px solid var(--border); background: var(--surface-2, var(--surface)); }
+.fx-log-card__items .fx-swipe + .fx-swipe .fx-food { border-top: 1px solid var(--border); }
+.fx-log-card__items .fx-food { padding-left: calc(var(--s3) + 12px); min-height: 52px; }
+.fx-log-card__items .fx-swipe__face { background: var(--surface-2, var(--surface)); }
+.fx-log-card--photo .fx-log-card__main, .fx-log-card--photo.fx-log-card--single .fx-food { padding-left: 72px; }
+.fx-log-card--photo > .fx-log-card__photo { z-index: 2; }
+@media (prefers-reduced-motion: reduce) { .fx-swipe__face, .fx-log-card__chev { transition: none; } }

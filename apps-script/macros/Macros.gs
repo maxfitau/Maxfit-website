@@ -84,7 +84,7 @@
  * or change rows carrying their own id.
  */
 
-const MACROS_VERSION = "2026-12-14c";
+const MACROS_VERSION = "2026-12-15a";
 const TIMEZONE = "Australia/Sydney";
 const MAIN_SESSIONS_GID = 1169726169; // "Sessions Remaining" in the CRM sheet
 const CARD_URL = "https://maxfit.now/card/";
@@ -156,6 +156,8 @@ const TABS = {
     headers: [
       "id", "slug", "log_date", "meal", "name", "grams", "kcal", "protein_g", "carbs_g", "fat_g",
       "kcal_100g", "protein_100g", "carbs_100g", "fat_100g", "source", "confidence", "created_at",
+      // 2026-12-15: a logged meal keeps its name ("Chicken salad") and one id for all its foods, so the diary can show the whole meal with its foods inside. Blank on older rows.
+      "group_id", "group_name",
     ],
     text: ["id", "slug", "log_date"],
   },
@@ -623,6 +625,8 @@ function entryFromRow_(r) {
     source: r.source,
     confidence: r.confidence,
     created_at: String(r.created_at),
+    group_id: String(r.group_id || ""),
+    group_name: String(r.group_name || ""),
   };
 }
 
@@ -988,9 +992,14 @@ function actionAddEntries_(payload, member) {
   const date = validDate_(payload.log_date);
   const meal = cleanMeal_(payload.meal);
   const cleaned = items.map(cleanItem_);
+  // The foods added together are one logged meal: one id, and the name it was logged under.
+  const groupName = cleanText_(payload.group, 60).replace(/\s+/g, " ").trim();
+  const groupId = /^[A-Za-z0-9-]{8,40}$/.test(String(payload.group_id || "")) ? String(payload.group_id) : Utilities.getUuid();
   withLock_(() => {
     cleaned.forEach((it) => {
       appendRow_("logs", {
+        group_id: groupId,
+        group_name: groupName,
         id: Utilities.getUuid(),
         slug: slug,
         log_date: date,

@@ -94,6 +94,7 @@
     moreIdeas: false,
     chat: [], // Food Q&A / copilot messages for today (kept on this phone until midnight): { role, content } (+ copilot: proposal, id, applied, dismissed, note)
     chatId: 0,
+    openGroups: new Set(), // logged meals (more than one food) shown opened out, by group key
     dayTargets: null,
     restPlan: null,
     awaitingUpgrade: false,
@@ -626,12 +627,21 @@
   }
 
   /**
-   * One meal's foods split into the separate logs they were added in: foods
-   * added together share a time (within a few seconds), so each tap of "Log food"
-   * becomes its own panel, oldest first.
+   * One slot's foods split into the logged meals they came in: foods added together share a group id
+   * (2026-12-15) and the name they were logged under ("Chicken salad"). Older foods have no id, so those
+   * are grouped by time as before: foods added together share a time (within a few seconds).
+   * Oldest first.
    */
   function logGroups(items) {
-    const sorted = items.map((e, i) => ({ e, i, t: stampSecs(e.created_at) })).sort((a, b) => (a.t === b.t ? a.i - b.i : a.t == null ? 1 : b.t == null ? -1 : a.t - b.t));
+    const byId = new Map();
+    const loose = [];
+    items.forEach((e) => {
+      if (e.group_id) {
+        if (!byId.has(e.group_id)) byId.set(e.group_id, []);
+        byId.get(e.group_id).push(e);
+      } else loose.push(e);
+    });
+    const sorted = loose.map((e, i) => ({ e, i, t: stampSecs(e.created_at) })).sort((a, b) => (a.t === b.t ? a.i - b.i : a.t == null ? 1 : b.t == null ? -1 : a.t - b.t));
     const groups = [];
     let last = null;
     sorted.forEach((x) => {
@@ -640,33 +650,63 @@
       else groups.push([x.e]);
       last = x;
     });
-    return groups;
+    byId.forEach((g) => groups.push(g));
+    const start = (g) => Math.min(...g.map((e) => stampSecs(e.created_at) ?? Infinity));
+    return groups.sort((a, b) => start(a) - start(b));
   }
 
-  /** One logged meal as its own panel: when, its foods (each opens the editor), its total and a delete. */
+  /** What a logged meal is called: the name it was logged under, else what's in it. */
+  function groupTitle(group) {
+    const named = group.find((e) => e.group_name);
+    if (named) return named.group_name;
+    return group.length === 1 ? group[0].name : `${MEAL_SHORT[group[0].meal] || "Meal"} · ${group.length} foods`;
+  }
+
+  const groupKey = (group) => group[0].group_id || "t" + group[0].id;
+
+  /** A row you can swipe left to delete: the red Delete sits behind it (and stays reachable by keyboard). */
+  function swipeRow(ids, inner, label) {
+    return `<div class="fx-swipe"><button class="fx-swipe__del" type="button" data-act="swipe-del" data-ids="${esc(ids)}" aria-label="${esc(label)}">${MaxSvg("trash-2", 20)}<span>Delete</span></button><div class="fx-swipe__face">${inner}</div></div>`;
+  }
+
+  function foodRowHtml(e, extra) {
+    return `
+      <button class="fx-food" type="button" data-act="food-edit" data-id="${esc(e.id)}">
+        <span class="fx-food__main"><span class="fx-food__name">${esc(e.name)}</span><span class="fx-food__meta">${extra ? esc(extra) + " · " : ""}${amountText(e)} · ${int(e.protein_g)}P · ${int(e.carbs_g)}C · ${int(e.fat_g)}F</span></span>
+        ${hideKcal() ? "" : `<span class="fx-food__kcal num">${int(e.kcal)}<small>kcal</small></span>`}
+      </button>`;
+  }
+
+  /**
+   * One logged meal. A single food is just its row. Several foods are one panel with the meal's name, time
+   * and total, tap to open out the foods inside (each opens the editor). Swipe a row left to delete it:
+   * the whole meal from the panel, one food from inside. Undo brings it back.
+   */
   function logPanelHtml(group) {
     const sum = MacroCore.sumTotals(group);
     const time = firstTime(group);
     const ids = group.map((e) => e.id).join(",");
     const total = hideKcal() ? `${int(sum.protein_g)}g protein` : `${int(sum.kcal)} kcal`;
     const photo = window.MealPhotos ? MealPhotos.forIds(group.map((e) => e.id)) : null;
+    const photoBtn = photo ? `<button class="fx-log-card__photo" type="button" data-act="photo-view" data-photo="${esc(photo.id)}" aria-label="See the photo of this meal"><img src="${esc(photo.url)}" alt="" /></button>` : "";
+    const cls = `fx-log-card${photo ? " fx-log-card--photo" : ""}`;
+    if (group.length === 1) {
+      const e = group[0];
+      return `<div class="${cls} fx-log-card--single">${photoBtn}${swipeRow(ids, foodRowHtml(e, time), `Delete ${e.name}`)}</div>`;
+    }
+    const key = groupKey(group);
+    const open = state.openGroups.has(key);
+    const head = `
+      <button class="fx-log-card__main" type="button" data-act="log-toggle" data-key="${esc(key)}" aria-expanded="${open}">
+        <span class="fx-log-card__text"><span class="fx-log-card__title">${esc(groupTitle(group))}</span><span class="fx-log-card__sub">${time ? esc(time) + " · " : ""}${group.length} foods</span></span>
+        <span class="fx-log-card__total num">${total}</span>
+        <span class="fx-log-card__chev" aria-hidden="true">${MaxSvg("chevron-down", 18)}</span>
+      </button>`;
     return `
-      <div class="fx-log-card${photo ? " fx-log-card--photo" : ""}">
-        ${photo ? `<button class="fx-log-card__photo" type="button" data-act="photo-view" data-photo="${esc(photo.id)}" aria-label="See the photo of this meal"><img src="${esc(photo.url)}" alt="" /></button>` : ""}
-        <div class="fx-log-card__head">
-          <span class="fx-log-card__when">${time ? esc(time) : "Logged"}</span>
-          <span class="fx-log-card__total num">${total}</span>
-          <button class="fx-log-card__del" type="button" data-act="log-del" data-ids="${esc(ids)}" aria-label="Delete this ${group.length === 1 ? "food" : "meal"}">${MaxSvg("trash-2", 18)}</button>
-        </div>
-        ${group
-          .map(
-            (e) => `
-          <button class="fx-food" type="button" data-act="food-edit" data-id="${esc(e.id)}">
-            <span class="fx-food__main"><span class="fx-food__name">${esc(e.name)}</span><span class="fx-food__meta">${amountText(e)} · ${int(e.protein_g)}P · ${int(e.carbs_g)}C · ${int(e.fat_g)}F</span></span>
-            ${hideKcal() ? "" : `<span class="fx-food__kcal num">${int(e.kcal)}<small>kcal</small></span>`}
-          </button>`
-          )
-          .join("")}
+      <div class="${cls}${open ? " is-open" : ""}">
+        ${photoBtn}
+        ${swipeRow(ids, head, `Delete ${groupTitle(group)}`)}
+        ${open ? `<div class="fx-log-card__items">${group.map((e) => swipeRow(e.id, foodRowHtml(e), `Delete ${e.name}`)).join("")}</div>` : ""}
       </div>`;
   }
 
@@ -926,6 +966,91 @@
     if (e.target.matches("[data-date-input]") && e.target.value) goToDay(e.target.value);
   });
 
+  // ---------------------------------------------------------------------------
+  // Swipe a food or a logged meal left to delete it (2026-12-15). A short swipe shows the red Delete, a
+  // long one deletes straight away, and Undo is always in the toast. Touch and mouse both work; a swipe
+  // never also counts as a tap (swipedRecently); scrolling up and down is untouched (touch-action: pan-y).
+  // ---------------------------------------------------------------------------
+
+  const SWIPE_REVEAL = 88; // px the Delete button takes
+  let swipedRecently = false;
+  let swipe = null;
+
+  function closeSwipes(except) {
+    els.panelFuel.querySelectorAll(".fx-swipe.is-revealed").forEach((w) => {
+      if (w === except) return;
+      w.classList.remove("is-revealed");
+      w.querySelector(".fx-swipe__face").style.transform = "";
+    });
+  }
+
+  /** Slides a row away, then deletes (the delete itself shows the Undo). */
+  function removeRow(wrap, ids) {
+    if (wrap) {
+      wrap.classList.add("is-removing");
+      wrap.querySelector(".fx-swipe__face").style.transform = "translateX(-110%)";
+    }
+    setTimeout(() => deleteLog(ids), wrap ? 180 : 0);
+  }
+
+  els.panelFuel.addEventListener("pointerdown", (e) => {
+    const face = e.target.closest(".fx-swipe__face");
+    if (!face || (e.pointerType === "mouse" && e.button !== 0)) {
+      if (!e.target.closest(".fx-swipe")) closeSwipes();
+      return;
+    }
+    const wrap = face.parentElement;
+    closeSwipes(wrap);
+    swipe = { face, wrap, x0: e.clientX, y0: e.clientY, base: wrap.classList.contains("is-revealed") ? -SWIPE_REVEAL : 0, dx: 0, moved: false };
+  });
+
+  els.panelFuel.addEventListener("pointermove", (e) => {
+    if (!swipe) return;
+    const dx = e.clientX - swipe.x0;
+    const dy = e.clientY - swipe.y0;
+    if (!swipe.moved) {
+      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) {
+        swipe = null; // they're scrolling
+        return;
+      }
+      if (Math.abs(dx) < 8) return;
+      swipe.moved = true;
+      swipe.wrap.classList.add("is-dragging");
+      try {
+        swipe.face.setPointerCapture(e.pointerId);
+      } catch (err) {
+        // A mouse drag still works without capture.
+      }
+    }
+    swipe.dx = dx;
+    const width = swipe.face.offsetWidth;
+    const x = Math.max(-width, Math.min(0, swipe.base + dx));
+    swipe.face.style.transform = `translateX(${x}px)`;
+  });
+
+  function endSwipe(e) {
+    if (!swipe) return;
+    const s2 = swipe;
+    swipe = null;
+    if (!s2.moved) return;
+    s2.wrap.classList.remove("is-dragging");
+    swipedRecently = true;
+    setTimeout(() => (swipedRecently = false), 350); // the click that follows a swipe is not a tap
+    const x = s2.base + s2.dx;
+    const width = s2.face.offsetWidth;
+    if (x < -width * 0.55) {
+      removeRow(s2.wrap, s2.wrap.querySelector(".fx-swipe__del").dataset.ids.split(","));
+    } else if (x < -SWIPE_REVEAL / 2) {
+      s2.wrap.classList.add("is-revealed");
+      s2.face.style.transform = `translateX(${-SWIPE_REVEAL}px)`;
+    } else {
+      s2.wrap.classList.remove("is-revealed");
+      s2.face.style.transform = "";
+    }
+  }
+  els.panelFuel.addEventListener("pointerup", endSwipe);
+  els.panelFuel.addEventListener("pointercancel", endSwipe);
+
   els.panelFuel.addEventListener("click", (e) => {
     const btn = e.target.closest("[data-act]");
     if (!btn) return;
@@ -938,9 +1063,16 @@
       openScanChooser();
     } else if (act === "meal-add") addToMeal(btn.dataset.meal);
     else if (act === "food-edit") {
+      if (swipedRecently) return;
       const entry = state.day && state.day.entries.find((x) => x.id === btn.dataset.id);
       if (entry) openEdit(entry);
-    } else if (act === "log-del") deleteLog(btn.dataset.ids.split(","));
+    } else if (act === "log-toggle") {
+      if (swipedRecently) return;
+      const k = btn.dataset.key;
+      if (state.openGroups.has(k)) state.openGroups.delete(k);
+      else state.openGroups.add(k);
+      render();
+    } else if (act === "swipe-del") removeRow(btn.closest(".fx-swipe"), btn.dataset.ids.split(","));
     else if (act === "ask") openChat();
     else if (act === "share-day") openShareDay();
     else if (act === "photo-view") openMealPhoto(btn.dataset.photo);
@@ -1022,7 +1154,7 @@
     const meal = defaultMeal();
     try {
       const items = idea.items.map((p) => ({ name: p.name, grams: p.grams, per100: p.per100, source: "suggestion" }));
-      const ids = await addItems(items, meal);
+      const ids = await addItems(items, meal, undefined, { name: idea.name });
       toast(`Added to ${MEAL_SHORT[meal]}`, () => undoAdd(ids));
     } catch (err) {
       btn.disabled = false;
@@ -1067,7 +1199,7 @@
   }
 
   /** Adds items to the day on screen. Returns the ids of the new entries (for Undo). */
-  async function addItems(items, meal, date) {
+  async function addItems(items, meal, date, group) {
     // The day still on its way from the server may already hold this meal: let it land first.
     for (let waited = 0; state.loading && state.stale && waited < 12000; waited += 150) await new Promise((r) => setTimeout(r, 150));
     const before = new Set((state.day ? state.day.entries : []).map((x) => x.id));
@@ -1075,6 +1207,9 @@
       log_date: date || state.viewDate,
       meal: meal,
       items: items.map(payloadItem),
+      // The foods added together are one logged meal: the name it was logged under, and (for an Undo) the id it had.
+      ...(group && group.name ? { group: group.name } : {}),
+      ...(group && group.id ? { group_id: group.id } : {}),
     });
     state.day = data.day;
     state.addMeal = null;
@@ -1091,7 +1226,10 @@
     const date = state.viewDate;
     const meal = gone[0].meal;
     const items = gone.map((e) => ({ name: e.name, grams: e.grams, per100: e.per100, source: e.source, confidence: e.confidence }));
-    const keptPhoto = window.MealPhotos ? await MealPhotos.take(ids) : null;
+    const group = { name: gone[0].group_name || "", id: gone[0].group_id || "" };
+    // The photo belongs to the whole meal: it goes only when every food of that meal is deleted.
+    const photoOf = window.MealPhotos ? MealPhotos.forIds(ids) : null;
+    const keptPhoto = photoOf && photoOf.ids.every((i) => ids.includes(i)) ? await MealPhotos.take(ids) : null;
     try {
       for (const id of ids) {
         const data = await MacroApi.call("deleteEntry", { entryId: id });
@@ -1101,9 +1239,9 @@
       toast(err.message);
     }
     render();
-    toast(gone.length === 1 ? `Deleted ${gone[0].name}` : `Deleted ${MEAL_SHORT[meal]}`, async () => {
+    toast(gone.length === 1 ? `Deleted ${gone[0].name}` : `Deleted ${group.name || MEAL_SHORT[meal]}`, async () => {
       try {
-        const back = await addItems(items, meal, date);
+        const back = await addItems(items, meal, date, group);
         if (keptPhoto && back.length) await MealPhotos.restore(keptPhoto, back);
         render();
       } catch (err) {
@@ -2730,7 +2868,7 @@
             try {
               const mealName = c.meal;
               const photoDate = state.viewDate;
-              const ids = await addItems(items, mealName);
+              const ids = await addItems(items, mealName, undefined, { name: c.title });
               if (c.photo && ids.length && window.MealPhotos) MealPhotos.save({ date: photoDate, meal: mealName, ids: ids, b64: c.photo }).then(() => render());
               if (state.backlog && state.backlog.queue.length) {
                 state.keepBacklog = true;
