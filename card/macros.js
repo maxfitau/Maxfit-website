@@ -561,6 +561,7 @@
       <header class="fx-title">
         <h1>Nutrition</h1>
         ${tierBtn}
+        ${skeleton ? "" : `<button class="fx-sharebtn" type="button" data-act="share-day" aria-label="Share my day">${MaxSvg("share-2", 22)}</button>`}
         <label class="fx-datebtn" aria-label="Pick any date">${MaxSvg("calendar-days", 22)}
           <input type="date" max="${MacroCore.sydneyDate()}" value="${state.viewDate}" data-date-input${skeleton ? " disabled" : ""} />
         </label>
@@ -809,6 +810,67 @@
     };
   }
 
+  /** The daily share card (2026-12-13): a picture of the day's totals to send to friends. Drawn here on the phone by share-day.js, never uploaded. */
+  async function openShareDay() {
+    if (!window.ShareDay) return;
+    const items = (state.day && state.day.entries) || [];
+    if (!items.length) {
+      openSheet(`<h2 class="fuel-sheet__title" id="fuelSheetTitle">Share your day</h2><p class="fuel-sheet__sub">Log something first, then your card for the day appears here to send to friends.</p>`);
+      return;
+    }
+    const g = goalNow();
+    const d = state.dayTargets;
+    const totals = state.day.totals;
+    openSheet(`<h2 class="fuel-sheet__title" id="fuelSheetTitle">Share your day</h2><p class="fuel-sheet__sub" data-sd-status>Making your card…</p><div class="sd-preview" data-sd-preview></div><div class="fuel-sheet__row" data-sd-actions hidden></div><p class="fuel-disclaimer">The card only shows the totals above: no foods, weight or link to your Fuel.</p>`);
+    let blob;
+    try {
+      blob = await ShareDay.render({
+        name: state.member && state.member.name,
+        date: state.viewDate,
+        totals: totals,
+        goal: g,
+        hideKcal: hideKcal(),
+        green: !!(g && MacroCore.isGreenDay(totals, g)),
+        tag: d && d.type === "rest" ? "Rest day" : d && d.type === "custom" ? d.label || "Changed for today" : "",
+        foods: items.length,
+      });
+    } catch (err) {
+      const status = els.sheetBody.querySelector("[data-sd-status]");
+      if (status) status.textContent = "Couldn't make the card. Try again in a moment.";
+      return;
+    }
+    const body = els.sheetBody;
+    const box = body.querySelector("[data-sd-preview]");
+    if (!box) return; // the sheet was closed meanwhile
+    const url = URL.createObjectURL(blob);
+    const file = new File([blob], `maxfit-fuel-${state.viewDate}.png`, { type: "image/png" });
+    box.innerHTML = `<img src="${url}" alt="Your day on MaxFit Fuel" />`;
+    const canShare = !!(navigator.canShare && navigator.canShare({ files: [file] }));
+    const actions = body.querySelector("[data-sd-actions]");
+    actions.innerHTML = `${canShare ? `<button class="fuel-btn" type="button" data-sd="share">${MaxSvg("share-2", 20)}Share</button>` : ""}<button class="fuel-btn${canShare ? " fuel-btn--ghost" : ""}" type="button" data-sd="save">Save image</button>`;
+    actions.hidden = false;
+    body.querySelector("[data-sd-status]").textContent = canShare ? "Send it to your friends, or save it." : "Save it, then send it to your friends.";
+    actions.addEventListener("click", async (e) => {
+      const b = e.target.closest("[data-sd]");
+      if (!b) return;
+      if (b.dataset.sd === "share") {
+        try {
+          await navigator.share({ files: [file], title: "My day on MaxFit Fuel" });
+        } catch (err) {
+          // Closed the share sheet: nothing to do.
+        }
+        return;
+      }
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = file.name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      toast("Saved your card");
+    });
+  }
+
   /** "+" on a meal: the usual Add food chooser, with that meal already picked on the confirm screen. */
   function addToMeal(meal) {
     state.addMeal = meal;
@@ -866,6 +928,7 @@
       if (entry) openEdit(entry);
     } else if (act === "log-del") deleteLog(btn.dataset.ids.split(","));
     else if (act === "ask") openChat();
+    else if (act === "share-day") openShareDay();
     else if (act === "mealplan") {
       if (diamondOn()) MealPlan.open(mealPlanCtx());
       else openUpsell({ reason: "plan" });
