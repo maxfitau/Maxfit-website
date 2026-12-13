@@ -588,3 +588,12 @@ Max found two Breakfasts: the diary showed "Nothing logged" from the copy saved 
 - **No false "Nothing logged".** `state.stale` is true while only the saved copy is on screen: empty meals shimmer, "Updating your diary…" shows, and `addItems` waits (up to 12s) for the server's day first. It clears when the server answers or the refresh fails.
 - `demo/seed.js` now gives each meal's foods one timestamp, like a real log.
 - Test: `diary_ui.py` (20 checks). `new2.py` counts `.fx-meal, .fx-slot`.
+
+## Loading screens: a % and "what's happening" lines (built 2026-12-13)
+
+The thin red bar on the card's boot screen and on every Fuel loading moment (AI scans, barcode, describe, fridge, progress, scan, Stripe return) is now a big percentage plus a line that changes about every 1.7s ("Estimating the chicken amount…", "Totalling your weekly training volume…"). Four lines are picked at random per load from a pool for that kind of load, and the last one stays until the load ends.
+
+- `card/app.js`: `LOAD_MESSAGES` (pools: card, fuel, plans, meal, label, barcode, describe, lookup, fridge, progress, scan), `pickLoadMessages_`, and `startFakeProgress(box, kind)` (was `(fill, cap)`). `box` holds `.load-pct__num` and `.load-msg`. The % is made up (rises fast, creeps toward 98, `.finish()` shows 100), same idea as the old bar.
+- Markup: `.load-pct` + `.load-msg` in `card/index.html` (`#cardLoading`) and `fuelLoadingHtml_` in `card/macros.js`; styles in `card/styles.css` (the old `.card-loading__bar*` and `.fuel-loading__bar*` rules are gone). `renderLoading(text, kind)` and `sheetLoading(text, kind)` take the kind.
+- Adding a new loading moment: pick or add a pool in `LOAD_MESSAGES` and pass its key.
+- Test: `loading_ui.py` (8 checks). Fuel's own boot uses the skeleton diary, not this screen.

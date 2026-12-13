@@ -58,13 +58,14 @@
     `<path class="flame__layer flame__layer--3" d="${FUEL_FLAME_PATH}"/>` +
     "</svg>";
 
-  /** Shared markup for every one of Fuel's loading moments (renderLoading, sheetLoading) — the flame plus a fake progress bar (window.startFakeProgress, app.js). */
+  /** Shared markup for every one of Fuel's loading moments (renderLoading, sheetLoading) — the flame, a percentage and a few "what's happening" lines (window.startFakeProgress, app.js). */
   function fuelLoadingHtml_(text) {
     return (
       '<div class="fuel-loading">' +
       `<div class="fuel-spinner">${FUEL_FLAME_SVG}</div>` +
       `<span class="fuel-loading__text">${esc(text)}</span>` +
-      '<div class="fuel-loading__bar"><div class="fuel-loading__bar-fill"></div></div>' +
+      '<div class="load-pct" aria-hidden="true"><span class="load-pct__num">0</span><span class="load-pct__sign">%</span></div>' +
+      '<p class="load-msg" role="status"></p>' +
       "</div>"
     );
   }
@@ -272,9 +273,9 @@
     });
   }
 
-  function renderLoading(text) {
+  function renderLoading(text, kind) {
     els.panelFuel.innerHTML = fuelLoadingHtml_(text || "Loading");
-    if (window.startFakeProgress) window.startFakeProgress(els.panelFuel.querySelector(".fuel-loading__bar-fill"));
+    if (window.startFakeProgress) window.startFakeProgress(els.panelFuel.querySelector(".fuel-loading"), kind || "fuel");
   }
 
   function applyMe(data) {
@@ -301,7 +302,7 @@
       if (returnedSession) {
         // Paid in a browser that doesn't hold their card (e.g. Safari
         // instead of the home-screen app): switch Fuel AI on anyway.
-        renderLoading("Switching on Fuel AI");
+        renderLoading("Switching on Fuel AI", "plans");
         await confirmStripeReturn();
         renderNotice(
           "Payment received",
@@ -316,7 +317,7 @@
     // Last time's reply first, so Fuel is on screen straight away; the
     // server's fresh copy (a few seconds) then replaces it.
     const cached = !returnedSession && state.viewDate === MacroCore.sydneyDate() ? readMeCache() : null;
-    if (returnedSession) renderLoading("Switching on Fuel AI");
+    if (returnedSession) renderLoading("Switching on Fuel AI", "plans");
     else if (cached) {
       applyMe(cached);
       state.stale = true; // the saved copy only, until the server answers
@@ -1067,9 +1068,9 @@
     if (e.key === "Escape" && !els.sheet.hidden && !els.sheet.dataset.locked) closeSheet();
   });
 
-  function sheetLoading(text) {
+  function sheetLoading(text, kind) {
     openSheet(fuelLoadingHtml_(text));
-    if (window.startFakeProgress) window.startFakeProgress(els.sheetBody.querySelector(".fuel-loading__bar-fill"));
+    if (window.startFakeProgress) window.startFakeProgress(els.sheetBody.querySelector(".fuel-loading"), kind);
   }
 
   function sheetError(title, message, buttons) {
@@ -1263,7 +1264,7 @@
 
   async function describeMeal(text) {
     lastDescribed = text;
-    sheetLoading("Working it out");
+    sheetLoading("Working it out", "describe");
     let data;
     try {
       data = await MacroApi.call("describe", { text: text }, { timeoutMs: 60000 });
@@ -1969,7 +1970,7 @@
   async function findFridgeIdeas(more) {
     if (state.busy || !fridge.photos.length) return;
     state.busy = true;
-    sheetLoading(more ? "Thinking of something different" : "Looking in your fridge");
+    sheetLoading(more ? "Thinking of something different" : "Looking in your fridge", "fridge");
     try {
       const data = await MacroApi.call("fridgeIdeas", {
         images: fridge.photos.map((p) => p.b64),
@@ -2109,7 +2110,7 @@
   }
 
   async function analysePhoto(file, mode, note) {
-    sheetLoading(mode === "label" ? "Reading the label" : "Reading your meal");
+    sheetLoading(mode === "label" ? "Reading the label" : "Reading your meal", mode === "label" ? "label" : "meal");
     let data;
     try {
       const image = await resizeImage(file);
@@ -2318,7 +2319,7 @@
   }
 
   async function decodeBarcodePhoto(file) {
-    sheetLoading("Reading the barcode");
+    sheetLoading("Reading the barcode", "barcode");
     const url = URL.createObjectURL(file);
     let code = null;
     try {
@@ -2347,7 +2348,7 @@
   }
 
   async function lookupBarcode(code) {
-    sheetLoading("Looking it up");
+    sheetLoading("Looking it up", "lookup");
     let data;
     try {
       data = await MacroApi.call("barcode", { code: code });
@@ -3068,7 +3069,7 @@
   }
 
   async function openProgress() {
-    sheetLoading("Loading your progress");
+    sheetLoading("Loading your progress", "progress");
     try {
       const data = await MacroApi.call("progress", {});
       state.progress = data.progress;
@@ -3314,7 +3315,7 @@
   }
 
   async function readBodyScan(file) {
-    sheetLoading("Reading your scan");
+    sheetLoading("Reading your scan", "scan");
     let data;
     try {
       // Reports have small print, so this goes up bigger than a meal photo.

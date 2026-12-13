@@ -243,8 +243,7 @@ const els = {
   qr: document.getElementById("qrCode"),
   status: document.getElementById("status"),
   cardLoading: document.getElementById("cardLoading"),
-  cardLoadingBarFill: document.getElementById("cardLoadingBarFill"),
-  qrModal: document.getElementById("qrModal"),
+    qrModal: document.getElementById("qrModal"),
   qrModalBackdrop: document.getElementById("qrModalBackdrop"),
   qrModalClose: document.getElementById("qrModalClose"),
   coachToolsTile: document.getElementById("coachToolsTile"),
@@ -355,32 +354,79 @@ function showStatus(message, isError) {
 }
 
 /**
- * Drives a fake progress bar: fast at first, then slows as it creeps up on
- * `cap` (default 94%) and never quite gets there on its own — a real finish
- * always has to call .finish() to snap it to 100%. The classic "almost
- * done" trick (2026-10-26, Max's call) so a wait reads as nearly-over
- * rather than stalled, on every loading moment that shows a bar, not just
- * this one. Self-stops if `fill` leaves the DOM (its loading screen got
- * replaced/hidden), so nothing has to remember to clean it up.
+ * What the loading screens say while they wait (2026-12-13, Max's idea): each
+ * kind of load has a pool of short "what's happening" lines, and each load
+ * shows a few of them in turn, picked at random so it isn't the same every time.
+ * Shared with macros.js (window.LOAD_MESSAGES).
+ */
+const LOAD_MESSAGES = {
+  card: ["Waking up your card", "Pulling your total weekly volume", "Counting your sessions", "Checking your next workout", "Lining up your week", "Warming up the numbers"],
+  fuel: ["Opening your food diary", "Adding up today's macros", "Checking your daily targets", "Lining up your week", "Finding your recent foods", "Weighing it all up"],
+  plans: ["Confirming your payment", "Switching on Fuel AI", "Adding your AI uses", "Setting up your plan"],
+  meal: ["Looking at your plate", "Spotting the foods", "Estimating the chicken amount", "Estimating the portion sizes", "Working out the protein", "Adding up the macros"],
+  label: ["Reading the label", "Finding the serving size", "Pulling the protein, carbs and fat", "Doing the maths per 100 g", "Checking the fine print"],
+  barcode: ["Reading the barcode", "Searching the food database", "Matching the brand", "Pulling the nutrition panel", "Checking the serving size"],
+  describe: ["Understanding what you ate", "Estimating the amounts", "Working out the macros", "Matching it to real foods", "Double-checking the numbers"],
+  lookup: ["Searching the food list", "Comparing the results", "Pulling the macros", "Finding the best match"],
+  fridge: ["Checking what's in your fridge", "Matching it to your targets", "Thinking up meal ideas", "Balancing the protein", "Picking the easy wins"],
+  progress: ["Pulling your weigh-ins", "Totalling your weekly training volume", "Finding your trends", "Checking your streak", "Drawing the charts"],
+  scan: ["Reading your scan", "Finding the body fat figure", "Pulling the lean mass", "Checking the numbers"],
+};
+window.LOAD_MESSAGES = LOAD_MESSAGES;
+
+/** Up to `count` lines from a pool, shuffled so each load reads a little differently. */
+function pickLoadMessages_(pool, count) {
+  const list = (pool || []).slice();
+  for (let i = list.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [list[i], list[j]] = [list[j], list[i]];
+  }
+  return list.slice(0, count || 4);
+}
+
+/**
+ * Drives a loading screen's percentage and its "what's happening" lines.
+ * `box` holds a .load-pct__num and a .load-msg. The percentage is made up (the
+ * server can't say how far along it is): it rises fast, then keeps creeping
+ * towards 98 without ever getting there on its own, so a wait reads as
+ * nearly-over rather than stalled. A real finish calls .finish() to show 100.
+ * A new line shows about every 1.7s; the last one stays until it's done.
+ * Self-stops if `box` leaves the DOM (its loading screen got replaced or
+ * hidden), so nothing has to remember to clean it up.
  * Shared with macros.js (window.startFakeProgress) — app.js loads first.
  */
-function startFakeProgress(fill, cap) {
+function startFakeProgress(box, messages) {
+  const num = box.querySelector(".load-pct__num");
+  const msg = box.querySelector(".load-msg");
+  const lines = Array.isArray(messages) ? messages : pickLoadMessages_(LOAD_MESSAGES[messages], 4);
   let pct = 0;
-  const target = cap || 94;
+  let ticks = 0;
+  let line = 0;
+  const showLine = () => {
+    if (!msg || !lines.length) return;
+    msg.textContent = lines[Math.min(line, lines.length - 1)] + "…";
+    msg.classList.remove("is-in");
+    void msg.offsetWidth; // restart the fade
+    msg.classList.add("is-in");
+  };
+  showLine();
   const id = setInterval(() => {
-    if (!fill.isConnected) {
+    if (!box.isConnected) {
       clearInterval(id);
       return;
     }
-    // ~75% by about 1.2s, then visibly slower each second after — tuned to
-    // read as "fast, then creeping" rather than one steady decay the whole way.
-    pct += (target - pct) * 0.18;
-    fill.style.width = pct.toFixed(1) + "%";
+    pct += (98 - pct) * 0.05;
+    if (num) num.textContent = String(Math.floor(pct));
+    ticks += 1;
+    if (ticks % 11 === 0 && line < lines.length - 1) {
+      line += 1;
+      showLine();
+    }
   }, 150);
   return {
     finish() {
       clearInterval(id);
-      if (fill.isConnected) fill.style.width = "100%";
+      if (num && box.isConnected) num.textContent = "100";
     },
   };
 }
@@ -869,7 +915,7 @@ async function fetchMemberData(id) {
 
 async function loadCard(id) {
   if (cardLoadingProgress_) cardLoadingProgress_.finish(); // a re-run via showPicker() shouldn't leave an old one ticking
-  cardLoadingProgress_ = startFakeProgress(els.cardLoadingBarFill);
+  cardLoadingProgress_ = startFakeProgress(els.cardLoading, "card");
   try {
     // Kicked off together, not one after the other — fetchMemberData() and
     // the workout lookup hit two different sheet tabs, and the workout one
