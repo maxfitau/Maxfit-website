@@ -84,7 +84,7 @@
  * or change rows carrying their own id.
  */
 
-const MACROS_VERSION = "2026-12-13c";
+const MACROS_VERSION = "2026-12-14a";
 const TIMEZONE = "Australia/Sydney";
 const MAIN_SESSIONS_GID = 1169726169; // "Sessions Remaining" in the CRM sheet
 const CARD_URL = "https://maxfit.now/card/";
@@ -3459,6 +3459,10 @@ const COPILOT_SYSTEM_PROMPT = [
   "- Hydrate through the day, a little caffeine before training is fine for most adults, creatine monohydrate (3 to 5 g a day) has good evidence for strength and muscle in healthy adults, and sleep 7 to 9 hours. Supplements are optional extras, never a replacement for food.",
   "- 'Anabolic' here only means eating to build and keep muscle. If they ask about steroids, SARMs, prohormones or other performance-enhancing drugs, don't give dosing, cycles or sourcing, say kindly it's outside what you can help with, and suggest a doctor; the real gains come from training, food, sleep and time. No extreme dehydration, water cuts or diuretics either.",
   "",
+  "Photos",
+  "- They can attach up to 3 photos to a message: a meal, a label, a menu, a fridge or a plate they're about to eat. Say what you can see, give a rough estimate of what's on the plate (calories and protein, roughly) and call it an estimate: you can't weigh anything from a photo. A photo is one meal, not everything they ate that day, so don't treat it as their whole day. If photos arrive as a few meals from recent days, you can look across them for patterns (protein at each meal, how much veg, how often they eat) and say so in plain words, never as a judgement.",
+  "- If a photo shows a person, don't comment on their body or appearance: say you can help with the food and the training, not what someone looks like. If a photo isn't food or training related, say so kindly and ask what they'd like help with.",
+  "",
   "Disordered eating",
   "- If they mention restricting, skipping meals to lose weight, bingeing, purging or making themselves sick, compensating for food, or guilt or fear around eating, or they want to go much lower than is sensible: respond warmly and without judgement, give no numbers, no diet advice and no proposal, thank them for sharing, and encourage them to talk to their GP. Mention the Butterfly Foundation National Helpline on 1800 33 4673 (8am to midnight AEST/AEDT, 7 days) or butterfly.org.au. If they might be in danger right now, tell them to call 000 or Lifeline on 13 11 14.",
   "",
@@ -3514,6 +3518,21 @@ const COPILOT_SCHEMA = {
   required: ["reply", "proposal"],
   additionalProperties: false,
 };
+
+const COPILOT_MAX_PHOTOS = 3;
+
+/** Up to 3 base64 JPEGs for one copilot message, or a plain error. The card always sends JPEGs shrunk to about 1,024px. */
+function copilotImages_(raw) {
+  const list = (Array.isArray(raw) ? raw : [])
+    .slice(0, COPILOT_MAX_PHOTOS)
+    .map((im) => String(im || "").replace(/^data:image\/\w+;base64,/, ""))
+    .filter(Boolean);
+  list.forEach((im) => {
+    if (im.length > 2000000) throw userError_("too_big", "One of those photos is too large. Try again.");
+    if (im.indexOf("/9j/") !== 0 || !/^[A-Za-z0-9+\/]+=*$/.test(im)) throw userError_("bad_image", "One of those photos didn't come through properly. Try taking it again.");
+  });
+  return list;
+}
 
 function requireCopilot_(member, needsAi) {
   if (String(member.scope_exempt) !== "Y") {
@@ -3637,9 +3656,24 @@ function copilotContext_(member, date) {
 function actionCopilot_(payload, member) {
   requireCopilot_(member);
   const history = cleanHistory_(payload.messages);
+  const images = copilotImages_(payload.images);
   const date = validDate_(payload.date);
   const context = copilotContext_(member, date);
-  const usageRow = reserveAi_(member, "copilot", TEXT_MODEL, { diamond: true });
+  // A message with photos reads them with the vision model and counts 2 AI uses, like "What can I make?".
+  const model = images.length ? VISION_MODEL : TEXT_MODEL;
+  const rows = images.length
+    ? reserveAiUses_(member, ["copilot", "copilot photo (counts 2)"], VISION_MODEL, { diamond: true, what: "A message with photos" })
+    : [reserveAi_(member, "copilot", TEXT_MODEL, { diamond: true })];
+  const usageRow = rows[0];
+  // A failed request counts nothing: the extra row is marked "error" too.
+  const settle = (usage, ok) => {
+    recordUsage_(usageRow, usage, ok, model);
+    if (ok !== "Y") rows.slice(1).forEach((r) => updateRow_("usage", r, { ok: "error" }));
+  };
+  if (images.length) {
+    const last = history[history.length - 1];
+    last.content = images.map((data) => ({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: data } })).concat([{ type: "text", text: last.content }]);
+  }
 
   const fail = () => userError_("ai_failed", "The copilot couldn't answer just now. Try again in a moment.");
   let res;
@@ -3649,7 +3683,7 @@ function actionCopilot_(payload, member) {
       contentType: "application/json",
       headers: { "x-api-key": prop_("ANTHROPIC_API_KEY"), "anthropic-version": "2023-06-01" },
       payload: JSON.stringify({
-        model: TEXT_MODEL,
+        model: model,
         max_tokens: 2000,
         system: [
           { type: "text", text: COPILOT_SYSTEM_PROMPT },
@@ -3661,7 +3695,7 @@ function actionCopilot_(payload, member) {
       muteHttpExceptions: true,
     });
   } catch (err) {
-    recordUsage_(usageRow, null, "error", TEXT_MODEL);
+    settle(null, "error");
     throw fail();
   }
   let data = {};
@@ -3671,7 +3705,7 @@ function actionCopilot_(payload, member) {
     data = {};
   }
   if (res.getResponseCode() !== 200 || data.stop_reason === "refusal" || data.stop_reason === "max_tokens") {
-    recordUsage_(usageRow, data.usage, res.getResponseCode() !== 200 ? "http_" + res.getResponseCode() : data.stop_reason, TEXT_MODEL);
+    settle(data.usage, res.getResponseCode() !== 200 ? "http_" + res.getResponseCode() : data.stop_reason);
     console.error("Copilot error", res.getResponseCode(), JSON.stringify(data).slice(0, 500));
     throw fail();
   }
@@ -3679,10 +3713,10 @@ function actionCopilot_(payload, member) {
   try {
     parsed = JSON.parse((data.content || []).find((b) => b.type === "text").text);
   } catch (err) {
-    recordUsage_(usageRow, data.usage, "bad_json", TEXT_MODEL);
+    settle(data.usage, "bad_json");
     throw fail();
   }
-  recordUsage_(usageRow, data.usage, "Y", TEXT_MODEL);
+  settle(data.usage, "Y");
 
   const proposal = cleanProposal_(parsed.proposal, targetsFor_(String(member.slug)), dayTargetsFor_(String(member.slug), todaySydney_()));
   return {

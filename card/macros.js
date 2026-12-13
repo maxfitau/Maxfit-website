@@ -302,6 +302,8 @@
       return;
     }
     const who = MacroApi.identity();
+    // The last 3 days of meal photos live on this phone; they appear on the diary panels once loaded.
+    if (who.id && window.MealPhotos) MealPhotos.init(who.id).then(() => { if (state.loaded) render(); });
     if (!who.id || !who.k) {
       if (returnedSession) {
         // Paid in a browser that doesn't hold their card (e.g. Safari
@@ -647,8 +649,10 @@
     const time = firstTime(group);
     const ids = group.map((e) => e.id).join(",");
     const total = hideKcal() ? `${int(sum.protein_g)}g protein` : `${int(sum.kcal)} kcal`;
+    const photo = window.MealPhotos ? MealPhotos.forIds(group.map((e) => e.id)) : null;
     return `
-      <div class="fx-log-card">
+      <div class="fx-log-card${photo ? " fx-log-card--photo" : ""}">
+        ${photo ? `<button class="fx-log-card__photo" type="button" data-act="photo-view" data-photo="${esc(photo.id)}" aria-label="See the photo of this meal"><img src="${esc(photo.url)}" alt="" /></button>` : ""}
         <div class="fx-log-card__head">
           <span class="fx-log-card__when">${time ? esc(time) : "Logged"}</span>
           <span class="fx-log-card__total num">${total}</span>
@@ -871,6 +875,16 @@
     });
   }
 
+  /** A saved meal photo, full size. They only live on this phone, for 3 days. */
+  function openMealPhoto(id) {
+    const p = window.MealPhotos && MealPhotos.all().find((x) => x.id === id);
+    if (!p) return;
+    openSheet(`<h2 class="fuel-sheet__title" id="fuelSheetTitle">${esc(MEAL_SHORT[p.meal] || "Meal")} · ${esc(dayLabel(p.date))}</h2>
+       <img class="fuel-photo" src="${esc(p.url)}" alt="Your meal photo" />
+       <p class="fuel-disclaimer">Kept on this phone for 3 days, then removed. It's never uploaded unless you attach it to a Copilot message.</p>
+       <button class="fuel-btn" type="button" data-close>Close</button>`);
+  }
+
   /** "+" on a meal: the usual Add food chooser, with that meal already picked on the confirm screen. */
   function addToMeal(meal) {
     state.addMeal = meal;
@@ -929,6 +943,7 @@
     } else if (act === "log-del") deleteLog(btn.dataset.ids.split(","));
     else if (act === "ask") openChat();
     else if (act === "share-day") openShareDay();
+    else if (act === "photo-view") openMealPhoto(btn.dataset.photo);
     else if (act === "mealplan") {
       if (diamondOn()) MealPlan.open(mealPlanCtx());
       else openUpsell({ reason: "plan" });
@@ -1076,6 +1091,7 @@
     const date = state.viewDate;
     const meal = gone[0].meal;
     const items = gone.map((e) => ({ name: e.name, grams: e.grams, per100: e.per100, source: e.source, confidence: e.confidence }));
+    const keptPhoto = window.MealPhotos ? await MealPhotos.take(ids) : null;
     try {
       for (const id of ids) {
         const data = await MacroApi.call("deleteEntry", { entryId: id });
@@ -1087,7 +1103,9 @@
     render();
     toast(gone.length === 1 ? `Deleted ${gone[0].name}` : `Deleted ${MEAL_SHORT[meal]}`, async () => {
       try {
-        await addItems(items, meal, date);
+        const back = await addItems(items, meal, date);
+        if (keptPhoto && back.length) await MealPhotos.restore(keptPhoto, back);
+        render();
       } catch (err) {
         toast(err.message);
       }
@@ -1784,6 +1802,9 @@
     else if (mode === "meal") openPhotoNote(file);
     else if (mode === "fridge") addFridgePhoto(file);
     else if (mode === "bodyscan") readBodyScan(file);
+    else if (mode === "copilot") {
+      if (state.chatAttach) state.chatAttach.add(file);
+    }
     else analysePhoto(file, mode);
   }
   els.photoInput.addEventListener("change", onPhotoChosen);
@@ -2244,7 +2265,13 @@
       );
       return;
     }
-    openConfirm({ title: meal.meal_guess || "Your meal", source: "photo", items: meal.items });
+    let photo = null;
+    try {
+      photo = await resizeImage(file, 800, 0.75); // the copy kept for 3 days, and the one Copilot can look at
+    } catch (err) {
+      photo = null;
+    }
+    openConfirm({ title: meal.meal_guess || "Your meal", source: "photo", items: meal.items, photo: photo });
   }
 
   // ---------------------------------------------------------------------------
@@ -2579,6 +2606,7 @@
       source: opts.source,
       quality: opts.quality,
       meal: defaultMeal(),
+      photo: opts.photo || null,
       items: opts.items.map((it) => Object.assign({}, it, { grams: Math.round(Number(it.grams) || 100) })),
     };
     renderConfirm();
@@ -2701,7 +2729,9 @@
             add.textContent = "Adding…";
             try {
               const mealName = c.meal;
+              const photoDate = state.viewDate;
               const ids = await addItems(items, mealName);
+              if (c.photo && ids.length && window.MealPhotos) MealPhotos.save({ date: photoDate, meal: mealName, ids: ids, b64: c.photo }).then(() => render());
               if (state.backlog && state.backlog.queue.length) {
                 state.keepBacklog = true;
                 closeSheet();
@@ -2806,7 +2836,10 @@
     }
     return state.chat
       .map((m) => {
-        if (m.role === "user") return `<div class="fuel-msg fuel-msg--me">${esc(m.content)}</div>`;
+        if (m.role === "user") {
+          const pics = (m.pics || []).map((u) => `<img src="${esc(u)}" alt="Photo you sent" />`).join("");
+          return `<div class="fuel-msg fuel-msg--me">${pics ? `<span class="fuel-msg__pics">${pics}</span>` : ""}${m.noText ? "" : esc(m.content)}</div>`;
+        }
         if (m.pending) return `<div class="fuel-msg"><span class="fuel-typing"><i></i><i></i><i></i></span></div>`;
         if (m.note) return `<div class="fuel-msg fuel-msg--note">${esc(m.content)}</div>`;
         if (m.proposal) return `<div class="fuel-msg">${esc(m.content).replace(/\n/g, "<br>")}${proposalHtml(m)}</div>`;
@@ -2867,6 +2900,7 @@
       `<h2 class="fuel-sheet__title" id="fuelSheetTitle">${scopeExempt() ? "Fuel copilot" : "Ask about healthy eating"}</h2>
        <p class="fuel-sheet__sub" data-chat-left>${esc(aiLeftText() || planText())}</p>
        <div class="fuel-chat" data-chat>${chatHtml()}</div>
+       ${scopeExempt() ? `<div class="fuel-attach" data-attach></div>` : ""}
        <form class="fuel-inline" data-chat-form autocomplete="off">
          <input class="fuel-input" name="q" maxlength="500" placeholder="${scopeExempt() ? "Tell me your goal, or ask anything…" : "Ask a healthy-eating question…"}" aria-label="Your question" />
          <button class="fuel-btn" type="submit">Send</button>
@@ -2883,20 +2917,112 @@
           box.innerHTML = chatHtml();
           box.scrollTop = box.scrollHeight;
         };
+
+        // Photos for the next Copilot message (2026-12-14): up to 3, from the camera or library, or from
+        // the last 3 days of meal photos kept on this phone. They go with that one message only.
+        const attachBox = body.querySelector("[data-attach]");
+        let staged = []; // { b64, url, own }
+        let picking = false;
+        const MAX_PICS = 3;
+        const paintAttach = () => {
+          if (!attachBox) return;
+          const saved = window.MealPhotos ? MealPhotos.all() : [];
+          const chips = staged
+            .map((p, i) => `<span class="fuel-attach__chip"><img src="${esc(p.url)}" alt="Photo to send" /><button type="button" data-unstage="${i}" aria-label="Remove this photo">${MaxSvg("x", 14)}</button></span>`)
+            .join("");
+          const recent = picking
+            ? `<div class="fuel-attach__recent">${
+                saved.length
+                  ? saved
+                      .map((p) => `<button type="button" class="fuel-attach__pick${staged.some((x) => x.id === p.id) ? " is-on" : ""}" data-pick="${esc(p.id)}" aria-label="${esc((MEAL_SHORT[p.meal] || "Meal") + " " + dayLabel(p.date))}"><img src="${esc(p.url)}" alt="" /><small>${esc(dayLabel(p.date))} · ${esc(MEAL_SHORT[p.meal] || "")}</small></button>`)
+                      .join("")
+                  : `<p class="fuel-disclaimer">No meal photos yet. When you log a meal from a photo, it's kept here for 3 days.</p>`
+              }</div>`
+            : "";
+          attachBox.innerHTML = `<div class="fuel-attach__row">
+              <button class="fuel-btn fuel-btn--ghost fuel-attach__btn" type="button" data-attach-photo${staged.length >= MAX_PICS ? " disabled" : ""}>${ICONS.camera}Photo</button>
+              ${saved.length ? `<button class="fuel-btn fuel-btn--ghost fuel-attach__btn${picking ? " is-on" : ""}" type="button" data-attach-recent>${MaxSvg("utensils", 18)}My meals (${saved.length})</button>` : ""}
+            </div>
+            ${chips ? `<div class="fuel-attach__chips">${chips}</div><p class="fuel-disclaimer">A message with photos uses 2 AI uses. Up to ${MAX_PICS} photos.</p>` : ""}
+            ${recent}`;
+        };
+        if (attachBox) {
+          state.chatAttach = {
+            add: async (file) => {
+              if (staged.length >= MAX_PICS) return toast(`Up to ${MAX_PICS} photos at a time`);
+              try {
+                const b64 = await resizeImage(file);
+                staged.push({ b64: b64, url: "data:image/jpeg;base64," + b64, id: "" });
+                paintAttach();
+              } catch (err) {
+                toast("Couldn't read that photo. Try another one.");
+              }
+            },
+          };
+          attachBox.addEventListener("click", async (e) => {
+            const b = e.target.closest("button");
+            if (!b) return;
+            if (b.dataset.attachPhoto !== undefined) pickPhoto("copilot", false);
+            else if (b.dataset.attachRecent !== undefined) {
+              picking = !picking;
+              paintAttach();
+            } else if (b.dataset.unstage !== undefined) {
+              staged.splice(Number(b.dataset.unstage), 1);
+              paintAttach();
+            } else if (b.dataset.pick !== undefined) {
+              const at = staged.findIndex((x) => x.id === b.dataset.pick);
+              if (at >= 0) staged.splice(at, 1);
+              else if (staged.length >= MAX_PICS) toast(`Up to ${MAX_PICS} photos at a time`);
+              else {
+                const photo = MealPhotos.all().find((x) => x.id === b.dataset.pick);
+                if (photo) staged.push({ b64: await MealPhotos.b64(photo), url: photo.url, id: photo.id });
+              }
+              paintAttach();
+            }
+          });
+          paintAttach();
+        }
+        const smallThumb = (b64) =>
+          new Promise((resolve) => {
+            const img = new Image();
+            img.onload = () => {
+              const k = Math.min(1, 96 / Math.max(img.naturalWidth, img.naturalHeight));
+              const c = document.createElement("canvas");
+              c.width = Math.max(1, Math.round(img.naturalWidth * k));
+              c.height = Math.max(1, Math.round(img.naturalHeight * k));
+              c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+              resolve(c.toDataURL("image/jpeg", 0.6));
+            };
+            img.onerror = () => resolve("");
+            img.src = "data:image/jpeg;base64," + b64;
+          });
+
         const send = async (text) => {
-          const q = String(text || "").trim();
-          if (!q || state.busy) return;
+          let q = String(text || "").trim();
+          const sending = attachBox ? staged.slice() : [];
+          if ((!q && !sending.length) || state.busy) return;
+          const noText = !q;
+          if (noText) q = "Here's a photo.";
           state.busy = true;
-          state.chat.push({ role: "user", content: q });
+          const mine = { role: "user", content: q };
+          if (sending.length) {
+            mine.pics = (await Promise.all(sending.map((p) => smallThumb(p.b64)))).filter(Boolean);
+            if (noText) mine.noText = true;
+            staged = [];
+            picking = false;
+            paintAttach();
+          }
+          state.chat.push(mine);
           const pending = { role: "assistant", pending: true };
           state.chat.push(pending);
           paint();
+          // Photos go with this message only; earlier ones are just noted, so the chain stays light.
           const history = state.chat
             .filter((m) => !m.pending && !m.error && !m.note)
             .slice(-40)
-            .map((m) => ({ role: m.role, content: m.content }));
+            .map((m) => ({ role: m.role, content: m !== mine && m.pics && m.pics.length ? `[Sent ${m.pics.length} photo${m.pics.length === 1 ? "" : "s"} earlier] ${m.content}` : m.content }));
           try {
-            const data = await MacroApi.call(scopeExempt() ? "copilot" : "chat", { date: state.viewDate, messages: history }, { timeoutMs: 60000 });
+            const data = await MacroApi.call(scopeExempt() ? "copilot" : "chat", Object.assign({ date: state.viewDate, messages: history }, sending.length ? { images: sending.map((p) => p.b64) } : {}), { timeoutMs: 90000 });
             Object.assign(pending, { pending: false, content: data.reply });
             if (data.proposal) Object.assign(pending, { proposal: data.proposal, id: ++state.chatId });
             else if (data.proposalDropped) pending.content += "\n\n(I can't suggest those numbers here. Fuel's safety checks stop changes that are too low or too big in one step.)";
@@ -2986,6 +3112,9 @@
           paint();
         });
         box.scrollTop = box.scrollHeight;
+        return () => {
+          state.chatAttach = null; // the sheet closed: no photo picker target any more
+        };
       }
     );
   }

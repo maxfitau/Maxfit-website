@@ -684,3 +684,42 @@ html[data-theme] #panelFuel .fx-tile__sub {
 }
 .sd-preview { display: flex; justify-content: center; margin: 4px 0 12px; }
 .sd-preview img { width: 100%; max-width: 320px; height: auto; border-radius: 14px; border: 1px solid var(--border); }
+
+
+/* Meal photos kept for 3 days, and photos in Copilot (2026-12-14). */
+.fx-log-card--photo { position: relative; }
+.fx-log-card__photo {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  width: 52px;
+  height: 52px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  cursor: pointer;
+}
+.fx-log-card__photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.fx-log-card--photo .fx-log-card__head { padding-left: 64px; min-height: 52px; }
+
+.fuel-attach { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; }
+.fuel-attach__row { display: flex; gap: 8px; flex-wrap: wrap; }
+.fuel-attach__row .fuel-btn { flex: 1 1 0; width: auto; }
+.fuel-attach__btn { min-height: 44px; padding: 8px 14px; display: inline-flex; align-items: center; gap: 8px; font-size: 15px; }
+.fuel-attach__btn.is-on { border-color: var(--red); }
+.fuel-attach__chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.fuel-attach__chip { position: relative; width: 64px; height: 64px; border-radius: 10px; overflow: hidden; border: 1px solid var(--border); }
+.fuel-attach__chip img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.fuel-attach__chip button {
+  position: absolute; top: 2px; right: 2px; width: 24px; height: 24px; padding: 0; display: flex; align-items: center; justify-content: center;
+  color: #fff; background: rgba(0, 0, 0, 0.7); border: 0; border-radius: 50%; cursor: pointer;
+}
+.fuel-attach__recent { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; max-height: 240px; overflow-y: auto; }
+.fuel-attach__pick { position: relative; padding: 0; border: 2px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--surface); cursor: pointer; text-align: left; }
+.fuel-attach__pick.is-on { border-color: var(--red); }
+.fuel-attach__pick img { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; }
+.fuel-attach__pick small { display: block; padding: 4px 6px; font-size: 13px; color: var(--text-2); }
+.fuel-msg__pics { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+.fuel-msg__pics img { width: 72px; height: 72px; object-fit: cover; border-radius: 8px; }
