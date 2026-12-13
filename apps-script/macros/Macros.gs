@@ -84,7 +84,7 @@
  * or change rows carrying their own id.
  */
 
-const MACROS_VERSION = "2026-12-12c";
+const MACROS_VERSION = "2026-12-13a";
 const TIMEZONE = "Australia/Sydney";
 const MAIN_SESSIONS_GID = 1169726169; // "Sessions Remaining" in the CRM sheet
 const CARD_URL = "https://maxfit.now/card/";
@@ -469,6 +469,7 @@ function readRows_(key) {
     header.forEach((h, c) => {
       obj[h] = cellValue_(values[r][c]);
     });
+    if (key === "members" && String(obj.slug) === OWNER_SLUG_) applyOwner_(obj);
     rows.push(obj);
   }
   return rows;
@@ -704,6 +705,24 @@ function creditsLeft_(slug, usageRows, creditRows) {
 // either, not only the advice itself.
 const EXEMPT_DAILY_AI = 999;
 
+// Owner (2026-12-13, Max): his own account is permanently unlimited, whatever the
+// Members sheet or the Client/Friend switch says. Full access, no guardrails, no
+// daily cap, never a pay-as-you-go top-up. Applied when the Members rows are read
+// (applyOwner_), so every check that looks at scope_exempt / friends_price sees it.
+const OWNER_SLUG_ = "maxfrench";
+const OWNER_UNLIMITED_ = 1000000;
+
+function isOwner_(member) {
+  return String(member.slug) === OWNER_SLUG_;
+}
+
+function applyOwner_(member) {
+  member.scope_exempt = "Y";
+  member.friends_price = "N";
+  member.owner = true;
+  return member;
+}
+
 // Friend (2026-12-12): Max's one switch per person is Client or Friend (coachSetMode).
 //   Client: Fuel's guardrails (Cert IV in Fitness scope), the normal plans and pay as you go.
 //   Friend: no guardrails, the full copilot, NO subscription; a small free daily allowance, then
@@ -725,6 +744,7 @@ function friendDailyAi_() {
 
 /** "client", "friend", or "full" / "client_friends" for the old half-settings. */
 function memberMode_(member) {
+  if (isOwner_(member)) return "owner";
   const exempt = String(member.scope_exempt) === "Y";
   const friends = String(member.friends_price) === "Y";
   if (exempt && friends) return "friend";
@@ -738,6 +758,9 @@ function aiToday_(member) {
   const slug = String(member.slug);
   const rows = readRows_("usage");
   const used = aiUsedToday_(slug, rows);
+  if (isOwner_(member)) {
+    return { tier: "diamond", used: used, limit: OWNER_UNLIMITED_, left: OWNER_UNLIMITED_, credits: creditsLeft_(slug, rows), unlimited: true };
+  }
   if (isFriend_(member)) {
     const limit = friendDailyAi_();
     return { tier: "diamond", used: used, limit: limit, left: Math.max(0, limit - used), credits: creditsLeft_(slug, rows) };
@@ -764,6 +787,8 @@ function aiOn_() {
 }
 
 function planFor_(member) {
+  // Owner: Diamond for good (2026-12-13), no date to run out.
+  if (isOwner_(member)) return { access: true, tier: "diamond", kind: "owner", until: "", daysLeft: 99999, owner: true };
   return MacroCore.planState(
     {
       trial_started: member.trial_started,
@@ -1686,6 +1711,7 @@ function actionCoachList_() {
       scopeExempt: m.scope_exempt === "Y",
       friendsPrice: m.friends_price === "Y",
       mode: memberMode_(m),
+      owner: isOwner_(m),
       friendDailyAi: friendDailyAi_(),
     });
   });
@@ -2657,6 +2683,7 @@ function actionCoachSetMode_(payload) {
   const slug = slugify_(payload.slug);
   const mode = String(payload.mode || "");
   if (mode !== "client" && mode !== "friend") throw userError_("bad_mode", "Pick Client or Friend.");
+  if (slug === OWNER_SLUG_) throw userError_("owner", "That's you: your own account is permanently unlimited.");
   return withLock_(() => {
     const member = readRows_("members").find((m) => String(m.slug) === slug);
     if (!member) throw userError_("no_member", "Create this client's Fuel link first.");

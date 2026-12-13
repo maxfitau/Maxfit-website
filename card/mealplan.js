@@ -321,7 +321,7 @@ const MealPlan = (function () {
         ? ""
         : aiLeft.credits && aiLeft.tier !== "diamond"
         ? ` · ${aiLeft.credits} pay-as-you-go left`
-        : aiLeft.limit
+        : aiLeft.limit && !aiLeft.unlimited
         ? ` · ${aiLeft.left} left today`
         : "";
       html +=

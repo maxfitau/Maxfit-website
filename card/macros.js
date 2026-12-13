@@ -1160,6 +1160,7 @@
   /** "3 of 5 AI uses left today", plus any pay-as-you-go uses. */
   function aiLeftText() {
     const a = state.aiToday;
+    if (a && a.unlimited) return "Unlimited AI uses";
     const n = credits();
     const payg = n ? `${n} pay-as-you-go use${n === 1 ? "" : "s"}` : "";
     if (!a || !a.limit) return n ? `${n} AI use${n === 1 ? "" : "s"} left` : "";
@@ -1181,6 +1182,7 @@
     const p = state.plan;
     if (!state.aiEnabled || !p) return "";
     if (p.friend) return "Friend" + (credits() > 0 ? " · pay as you go" : "");
+    if (p.kind === "owner") return "Owner · unlimited";
     const name = TIER_NAMES[tier()] || "Gold";
     if (p.kind === "paid") {
       const yearly = p.interval === "year" ? " · yearly" : "";
@@ -1930,7 +1932,7 @@
       </div>
       <p class="fr-left">General recipe ideas at standard serves. You choose what to make and how much.</p>
       <button class="week-btn" type="button" data-go${fridge.photos.length ? "" : " disabled"}>Find ideas</button>
-      <p class="mp-cost">Uses ${FRIDGE_AI_USES} of your AI scans${a && a.limit ? ` · ${a.left} left today` : ""}</p>`;
+      <p class="mp-cost">Uses ${FRIDGE_AI_USES} of your AI scans${a && a.limit && !a.unlimited ? ` · ${a.left} left today` : ""}</p>`;
   }
 
   function wireFridgeSetup(body) {

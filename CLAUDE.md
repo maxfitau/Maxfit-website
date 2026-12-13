@@ -597,3 +597,9 @@ The thin red bar on the card's boot screen and on every Fuel loading moment (AI 
 - Markup: `.load-pct` + `.load-msg` in `card/index.html` (`#cardLoading`) and `fuelLoadingHtml_` in `card/macros.js`; styles in `card/styles.css` (the old `.card-loading__bar*` and `.fuel-loading__bar*` rules are gone). `renderLoading(text, kind)` and `sheetLoading(text, kind)` take the kind.
 - Adding a new loading moment: pick or add a pool in `LOAD_MESSAGES` and pass its key.
 - Test: `loading_ui.py` (8 checks). Fuel's own boot uses the skeleton diary, not this screen.
+
+
+## Owner is unlimited; EVOLT scan in one tap (built 2026-12-13)
+
+- **Owner (Macros.gs `2026-12-13a`):** `OWNER_SLUG_ = "maxfrench"`. `readRows_("members")` forces his row to `scope_exempt = Y`, `friends_price = N` (`applyOwner_`), `planFor_` gives permanent Diamond (`kind: "owner"`), `aiToday_` returns `unlimited: true` (limit/left 1,000,000), `coachList` says `mode: "owner"`, and `coachSetMode` refuses him. So no sheet edit or Client/Friend switch can cap him. The card shows "Unlimited AI uses" and the coach page shows an owner line instead of the switch (no Add AI uses / free-month buttons). Paste `Macros.gs` and deploy a New version for this to apply.
+- **Add EVOLT scan (coach.js `20261213a`):** one tap opens the form AND the photo picker (`pick.click()` inside the same click). Chosen, dropped (`[data-scan-drop]`) or pasted (Ctrl/Cmd+V) images all go through `readScan`, which fills the form to check, then Save. A failed read leaves the form for typing. Tests: scratchpad `owner_backend.py` (11), `evolt_ui.py` (14).

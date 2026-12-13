@@ -127,6 +127,9 @@
   /** One switch per person (2026-12-12): Client or Friend. */
   function modeHtml(c) {
     const m = c.mode || "client";
+    if (m === "owner") {
+      return `<div class="coach-mode"><span class="coach-friends__hint">Owner: full access, no guardrails and unlimited AI uses, permanently. This account can't be switched or capped.</span></div>`;
+    }
     const legacy = m === "full" || m === "client_friends";
     const on = (k) => (m === k ? "is-on" : "");
     const text = {
@@ -167,13 +170,13 @@
         <div class="coach-actions">
           ${c.link ? '<button class="fuel-btn" type="button" data-a="copy">Copy link</button>' : '<button class="fuel-btn" type="button" data-a="issue">Create Fuel link</button>'}
           ${
-            c.hasKey && aiEnabled && c.mode !== "friend"
+            c.hasKey && aiEnabled && c.mode !== "friend" && c.mode !== "owner"
               ? [7, 30]
                   .map((d) => ["gold", "diamond"].map((t) => `<button class="fuel-btn fuel-btn--ghost" type="button" data-a="giveMonth" data-tier="${t}" data-days="${d}">Free ${d === 7 ? "week" : "month"} of ${TIER_NAMES[t]}</button>`).join(""))
                   .join("")
               : ""
           }
-          ${c.hasKey && aiEnabled ? '<button class="fuel-btn fuel-btn--ghost" type="button" data-a="credits">Add AI uses</button>' : ""}
+          ${c.hasKey && aiEnabled && c.mode !== "owner" ? '<button class="fuel-btn fuel-btn--ghost" type="button" data-a="credits">Add AI uses</button>' : ""}
           ${c.hasKey ? '<button class="fuel-btn fuel-btn--ghost" type="button" data-a="weight">Log weight</button>' : ""}
           ${c.hasKey ? '<button class="fuel-btn fuel-btn--ghost" type="button" data-a="scan">Add EVOLT scan</button>' : ""}
           ${c.hasKey && c.targets ? '<button class="fuel-btn fuel-btn--ghost" type="button" data-a="goal">Set goal</button>' : ""}
@@ -195,7 +198,11 @@
             ? `<div class="coach-form" data-scan-form>
                 ${
                   aiEnabled
-                    ? `<label class="fuel-btn" style="cursor:pointer">Read a photo of the report<input type="file" accept="image/*" data-scanfile hidden /></label>
+                    ? `<label class="coach-drop" data-scan-drop>
+                         <strong>Choose, drop or paste the report</strong>
+                         <span>A photo, a screenshot from the EVOLT app, or Ctrl/Cmd+V a copied image. The numbers fill in below.</span>
+                         <input type="file" accept="image/*" data-scanfile hidden />
+                       </label>
                        <span class="coach-client__meta" data-scan-status>Or type the numbers in below. Check them against the report before saving.</span>`
                     : '<span class="coach-client__meta">Type the numbers from the report.</span>'
                 }
@@ -339,15 +346,23 @@
   });
 
   // A photo of the report: the AI reads it, and the numbers land in the form to check.
-  body.addEventListener("change", async (e) => {
-    const input = e.target.closest("[data-scanfile]");
-    if (!input || !input.files || !input.files[0]) return;
-    const form = input.closest("[data-scan-form]");
-    const slug = input.closest("[data-slug]").dataset.slug;
+  // Comes from the file picker, a drop on the box, or a pasted image.
+  let readingScan = false;
+  async function readScan(form, file) {
+    if (readingScan || !form || !file) return;
+    const slug = form.closest("[data-slug]").dataset.slug;
     const status = form.querySelector("[data-scan-status]");
+    const save = form.querySelector('[data-a="saveScan"]');
+    if (!/^image\//.test(file.type || "image/")) {
+      status.textContent = "That isn't a photo. Choose a picture of the report.";
+      return;
+    }
+    readingScan = true;
+    if (save) save.disabled = true;
+    form.classList.add("is-reading");
     status.textContent = "Reading the report…";
     try {
-      const image = await resizePhoto(input.files[0]);
+      const image = await resizePhoto(file);
       const data = await MacroApi.coach("coachAnalyseBodyScan", pin, { slug: slug, image: image }, { timeoutMs: 90000 });
       const scan = data.scan;
       form.querySelector('[name="date"]').value = scan.date;
@@ -357,10 +372,50 @@
       status.textContent = [scan.dateFound ? "" : "No date on the photo, so it's set to today.", scan.warning || "", "Check these against the report, then Save."]
         .filter(Boolean)
         .join(" ");
+      if (save) save.scrollIntoView({ block: "nearest", behavior: "smooth" });
     } catch (err) {
-      status.textContent = err.message;
+      status.textContent = err.message + " You can type the numbers in instead.";
     }
+    readingScan = false;
+    form.classList.remove("is-reading");
+    if (save) save.disabled = false;
+  }
+
+  body.addEventListener("change", (e) => {
+    const input = e.target.closest("[data-scanfile]");
+    if (!input || !input.files || !input.files[0]) return;
+    const file = input.files[0];
     input.value = "";
+    readScan(input.closest("[data-scan-form]"), file);
+  });
+
+  body.addEventListener("dragover", (e) => {
+    const zone = e.target.closest("[data-scan-drop]");
+    if (!zone) return;
+    e.preventDefault();
+    zone.classList.add("is-over");
+  });
+  body.addEventListener("dragleave", (e) => {
+    const zone = e.target.closest("[data-scan-drop]");
+    if (zone) zone.classList.remove("is-over");
+  });
+  body.addEventListener("drop", (e) => {
+    const zone = e.target.closest("[data-scan-drop]");
+    if (!zone) return;
+    e.preventDefault();
+    zone.classList.remove("is-over");
+    const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (file) readScan(zone.closest("[data-scan-form]"), file);
+  });
+
+  // Ctrl/Cmd+V with a copied image reads it into whichever scan form is open.
+  document.addEventListener("paste", (e) => {
+    const form = body.querySelector("[data-scan-form]");
+    if (!form || !e.clipboardData) return;
+    const item = Array.from(e.clipboardData.items || []).find((i) => i.kind === "file" && /^image\//.test(i.type));
+    if (!item) return;
+    e.preventDefault();
+    readScan(form, item.getAsFile());
   });
 
   function progressText(c) {
@@ -388,6 +443,7 @@
     const tier = TIER_NAMES[p.tier] || "Gold";
     const period = p.interval === "year" ? "paying yearly" : "paying monthly";
     if (p.kind === "paid") return `${tier}: ${period}${p.until ? ` · renews ${date(p.until)}` : ""}${p.status === "past_due" ? " · card failed, Stripe retrying" : ""}`;
+    if (p.kind === "owner") return "Diamond: yours for good";
     if (p.kind === "comp") return `${tier}: free from you · until ${date(p.until)}`;
     if (p.kind === "trial") return `${tier}: free trial · ${p.daysLeft} day${p.daysLeft === 1 ? "" : "s"} left`;
     if (p.kind === "lapsed") return "Silver: subscription ended";
@@ -549,6 +605,12 @@
     if (a === "issue" || a === "rotate" || a === "weight" || a === "goal" || a === "credits" || a === "scan") {
       open[slug] = open[slug] === a ? null : a;
       render();
+      // EVOLT scan: the photo picker opens on the same tap (still inside the click, so the
+      // browser allows it). Cancelling it leaves the form open for typing.
+      if (a === "scan" && open[slug] === "scan" && aiEnabled) {
+        const pick = formFor(slug) && formFor(slug).querySelector("[data-scanfile]");
+        if (pick) pick.click();
+      }
       return;
     }
 
