@@ -3453,7 +3453,10 @@ function buildWeighInSection_(ctx) {
     msg.classList.toggle("bw-msg--error", Boolean(res.error));
   });
 
-  ctx.weighIn = { input, gym, date };
+  // Take off the food still on board, unless this is an edit of a reading already saved today.
+  const food = BodyWeight.onDay(date, gym) ? null : BodyWeight.foodControl(input);
+  if (food) wrap.append(food.el);
+  ctx.weighIn = { input, gym, date, food };
   return wrap;
 }
 
@@ -3464,8 +3467,11 @@ async function saveWeighIn_(ctx) {
   const res = BodyWeight.check(w.input.value, w.gym, w.date);
   if (res.error || res.kg == null) return `Bodyweight not saved. ${res.error}`;
   try {
-    const out = await BodyWeight.save({ kg: res.kg, date: w.date, gym: w.gym });
-    return out.pending ? `Bodyweight ${res.kg} kg will save when you have signal.` : `Bodyweight ${res.kg} kg saved${w.gym ? ` for ${w.gym}` : ""}.`;
+    const foodKg = w.food ? w.food.getFoodKg() : 0;
+    const out = await BodyWeight.save({ kg: res.kg, date: w.date, gym: w.gym, foodKg });
+    const real = foodKg > 0 ? Math.round((res.kg - foodKg) * 10) / 10 : res.kg;
+    const detail = foodKg > 0 ? ` (scale ${res.kg}, food −${foodKg})` : "";
+    return out.pending ? `Bodyweight ${real} kg${detail} will save when you have signal.` : `Bodyweight ${real} kg${detail} saved${w.gym ? ` for ${w.gym}` : ""}.`;
   } catch (err) {
     return "Bodyweight couldn't be saved.";
   }
@@ -3514,6 +3520,7 @@ async function doSaveAndClose_(ctx, btn, warning, unfinished) {
       els.doneText.textContent = `Logged for ${friendlyDate(ctx.dateStr)}. Head back to your card.${unfinishedNote}`;
     }
     if (weighNote) els.doneText.textContent += ` ${weighNote}`;
+    paintDoneActions_();
     els.review.hidden = true;
     els.list.hidden = true;
     els.done.hidden = false;
@@ -3526,6 +3533,34 @@ async function doSaveAndClose_(ctx, btn, warning, unfinished) {
   } finally {
     btn.disabled = false;
     btn.textContent = "Save & Close";
+  }
+}
+
+/**
+ * The way out of the done screen (2026-12-14). It used to say "head back to your card" with nothing to tap
+ * (the back arrow is hidden there), so the only way on was the bottom nav, and Home's "View workout" led
+ * straight back into this workout: Finish, Save & Close, the same screen, round and round.
+ */
+function paintDoneActions_() {
+  let box = document.getElementById("doneActions");
+  if (!box) {
+    box = document.createElement("div");
+    box.id = "doneActions";
+    box.className = "workout__done-actions";
+    els.done.appendChild(box);
+  }
+  box.replaceChildren();
+  const home = document.createElement("a");
+  home.className = "workout__done-btn";
+  home.href = homeHref();
+  home.textContent = coachMode ? "Back to check-in" : "Back to Home";
+  box.appendChild(home);
+  if (!coachMode) {
+    const another = document.createElement("a");
+    another.className = "workout__done-btn workout__done-btn--ghost";
+    another.href = `./?id=${encodeURIComponent(memberId)}`;
+    another.textContent = "Log another workout";
+    box.appendChild(another);
   }
 }
 
@@ -3798,18 +3833,30 @@ function workoutNeedsGym_(exercises) {
   return !exercises.length || exercises.some((ex) => !(ex.blockType === "Rounds" && ex.runBy === "Coach"));
 }
 
-/** The pill (or the first-ever question). Changing it once sets are saved asks first. */
+/**
+ * The pill (or the question at the start of a workout). Changing it once sets are saved asks first.
+ * At the start of a workout the weigh-in is asked right after the venue (ctx.askWeightAtStart).
+ */
 function changeGym_(ctx, shared) {
+  const weighNext = () => {
+    if (!ctx.askWeightAtStart) return;
+    ctx.askWeightAtStart = false;
+    if (ctx.dead) return;
+    GymPicker.askWeight({ gym: ctx.gym, date: ctx.dateStr, skip: coachMode });
+  };
   GymPicker.open({
     shared,
     current: ctx.gym,
     onBack: ctx.gym ? undefined : () => showPicker(shared), // nothing chosen yet: answer it, or go back
+    onClose: weighNext, // closed without choosing: they keep their usual gym, and still get asked their weight
     onPick: (name) => {
-      if (ctx.dead || gymKey(name) === gymKey(ctx.gym)) return;
+      if (ctx.dead) return;
+      if (gymKey(name) === gymKey(ctx.gym)) return weighNext();
       if (ctx.gym && allRows_(ctx).some((row) => row._saved && row._type !== "pads")) {
         GymPicker.confirmChange(ctx.gym, name, () => applyGym_(ctx, name));
       } else {
         applyGym_(ctx, name);
+        weighNext();
       }
     },
   });
@@ -4080,8 +4127,10 @@ function renderWorkout(shared, workoutName, exercises, opts) {
   // Where are you training? Asked at the start of every workout (2026-12-14, Max), with the usual gym
   // already highlighted so it's one tap. The very first time it has to be answered; after that, closing
   // the sheet keeps the usual gym. Not asked again when carrying on a workout they've already saved sets in.
-  if (ctx.needsGym && (!ctx.gym || !gymSettled)) changeGym_(ctx, shared);
-  else GymPicker.close();
+  if (ctx.needsGym && (!ctx.gym || !gymSettled)) {
+    ctx.askWeightAtStart = true; // then "Weigh in?" (skipped without a Fuel link, in coach mode, or if already logged today)
+    changeGym_(ctx, shared);
+  } else GymPicker.close();
 
   // Pre-fill the notes box (built fresh on the review screen) from the draft;
   // actual persistence of typed notes happens when the review screen opens
@@ -4705,7 +4754,8 @@ function openBoxingSessionSetup_(shared) {
       gym = name;
       GymPicker.remember(shared.clientSlug, name);
       gymPill.setGym(name);
-      if (then) then();
+      // From START, the weigh-in comes next; changing gym from the pill doesn't ask.
+      if (then) GymPicker.askWeight({ gym: name, skip: coachMode, onDone: then });
     },
   });
   const gymPill = GymPicker.pill(() => pickGym());

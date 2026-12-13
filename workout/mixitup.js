@@ -416,7 +416,10 @@
     wrap.appendChild(elseFieldLabel_("Training at"));
     state.gym = gymFor(shared, state.where);
     const gymRow = h("div", "workout__pills");
-    const gymPill = GymPicker.pill(() => pickGym(shared, state, () => gymPill.setGym(state.gym)));
+    const gymPill = GymPicker.pill(() => {
+      state.gymAskedFromStart = false; // the pill only changes the gym
+      pickGym(shared, state, () => gymPill.setGym(state.gym));
+    });
     gymPill.setGym(state.gym);
     gymRow.appendChild(gymPill);
     wrap.appendChild(gymRow);
@@ -466,7 +469,9 @@
       onPick: (name) => {
         state.gym = name;
         GymPicker.remember(shared.clientSlug, name);
-        then();
+        // START (not the pill) goes on to a quick weigh-in; then() is what carries on.
+        if (state.gymAsked && state.gymAskedFromStart) GymPicker.askWeight({ gym: name, skip: coachMode, onDone: then });
+        else then();
       },
     });
   }
@@ -492,6 +497,7 @@
     wrap.appendChild(btn("workout__else-primary-btn mix__start", "START", function start() {
       if (!state.gym || !state.gymAsked) {
         state.gymAsked = true; // asked every time, with the usual one highlighted
+        state.gymAskedFromStart = true;
         pickGym(shared, state, start);
         return;
       }

@@ -84,7 +84,7 @@
  * or change rows carrying their own id.
  */
 
-const MACROS_VERSION = "2026-12-14b";
+const MACROS_VERSION = "2026-12-14c";
 const TIMEZONE = "Australia/Sydney";
 const MAIN_SESSIONS_GID = 1169726169; // "Sessions Remaining" in the CRM sheet
 const CARD_URL = "https://maxfit.now/card/";
@@ -197,7 +197,8 @@ const TABS = {
   weights: {
     name: "Weights",
     // gym (2026-12-12): which gym's scale (or "Home") the reading was on, blank = not saved (every older row).
-    headers: ["id", "slug", "date", "kg", "by", "created_at", "gym"],
+    // raw_kg / food_kg (2026-12-14): the scale reading and the food-on-board estimate taken off it; kg is the "real" weight everything else uses.
+    headers: ["id", "slug", "date", "kg", "by", "created_at", "gym", "raw_kg", "food_kg"],
     text: ["id", "slug", "date", "gym"],
   },
   targetHistory: {
@@ -286,6 +287,7 @@ const MEMBER_ACTIONS = {
   copilot: actionCopilot_,
   copilotApply: actionCopilotApply_,
   trainingInsights: actionTrainingInsights_,
+  weightQuote: actionWeightQuote_,
   describe: actionDescribe_,
   saveMeal: actionSaveMeal_,
   deleteMeal: actionDeleteMeal_,
@@ -4125,7 +4127,14 @@ function cleanGym_(value) {
 function weighInsFor_(slug, rows) {
   return (rows || readRows_("weights"))
     .filter((w) => String(w.slug) === slug && Number(w.kg) > 0)
-    .map((w) => ({ date: String(w.date), kg: Number(w.kg), by: String(w.by || ""), gym: String(w.gym || "") }))
+    .map((w) => {
+      const out = { date: String(w.date), kg: Number(w.kg), by: String(w.by || ""), gym: String(w.gym || "") };
+      if (Number(w.food_kg) > 0) {
+        out.rawKg = Number(w.raw_kg);
+        out.foodKg = Number(w.food_kg);
+      }
+      return out;
+    })
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 }
 
@@ -4268,22 +4277,59 @@ function cleanWeightInput_(payload) {
 }
 
 /** One weigh-in per member per day per scale (gym): a second one on the same scale that day replaces the first. */
-function upsertWeight_(slug, date, kg, by, gym) {
+function upsertWeight_(slug, date, kg, by, gym, scale) {
   const key = gymKey_(gym);
   const name = cleanGym_(gym);
+  // scale: { raw_kg, food_kg } when the reading had food taken off it, else blanks (an old row, or an edit).
+  const extra = scale && scale.food_kg > 0 ? { raw_kg: scale.raw_kg, food_kg: scale.food_kg } : { raw_kg: "", food_kg: "" };
   withLock_(() => {
     const existing = readRows_("weights").find((w) => String(w.slug) === slug && String(w.date) === date && gymKey_(w.gym) === key);
-    if (existing) updateRow_("weights", existing._row, { kg: kg, by: by, gym: name, created_at: nowStamp_() });
-    else appendRow_("weights", { id: Utilities.getUuid(), slug: slug, date: date, kg: kg, by: by, gym: name, created_at: nowStamp_() });
+    if (existing) updateRow_("weights", existing._row, Object.assign({ kg: kg, by: by, gym: name, created_at: nowStamp_() }, extra));
+    else appendRow_("weights", Object.assign({ id: Utilities.getUuid(), slug: slug, date: date, kg: kg, by: by, gym: name, created_at: nowStamp_() }, extra));
   });
+}
+
+/**
+ * Food still on board right now (MacroCore.foodOnBoard): their food log from yesterday and today.
+ * Only used for a weigh-in done today.
+ */
+function foodOnBoardFor_(slug) {
+  const since = MacroCore.addDays(todaySydney_(), -1);
+  const rows = readRows_("logs").filter((r) => String(r.slug) === slug && String(r.log_date) >= since);
+  return MacroCore.foodOnBoard(
+    rows.map((r) => ({ grams: Number(r.grams) || 0, protein_g: Number(r.protein_g) || 0, carbs_g: Number(r.carbs_g) || 0, fat_g: Number(r.fat_g) || 0, created_at: String(r.created_at || "") })),
+    nowStamp_()
+  );
+}
+
+/** For the weigh-in screens, before they save: how much food is still on board now. No AI. */
+function actionWeightQuote_(payload, member) {
+  const food = foodOnBoardFor_(String(member.slug));
+  return { food: { kg: food.kg, items: food.items, lastHours: food.lastHours } };
+}
+
+/**
+ * How much to take off a reading: only for a weigh-in done today. payload.adjust = true works it out now;
+ * payload.foodKg is the amount the phone quoted (so a reading saved offline keeps its own moment). Never
+ * more than 2.5 kg, never enough to take the weight out of range, and a trace (under 0.1 kg) is ignored.
+ */
+function weighFoodKg_(payload, slug, date, rawKg) {
+  if (date !== todaySydney_()) return 0;
+  let food = 0;
+  if (payload.adjust === true) food = foodOnBoardFor_(slug).kg;
+  else if (payload.foodKg != null) food = Math.round(Math.max(0, Math.min(2.5, Number(payload.foodKg) || 0)) * 10) / 10;
+  food = Math.min(food, Math.max(0, rawKg - 30));
+  return food >= 0.1 ? Math.round(food * 10) / 10 : 0;
 }
 
 /** Fuel's own box sends no gym; the workout screen sends the gym it was logged at. */
 function actionLogWeight_(payload, member) {
   const slug = String(member.slug);
   const w = cleanWeightInput_(payload);
-  upsertWeight_(slug, w.date, w.kg, "client", payload.gym);
-  return { weights: weightsFor_(slug), weightTrend: weightTrend_(slug), weighIns: weighInsReply_(member) };
+  // w.kg is what the scale said; the stored kg is the "real" weight with the food on board taken off.
+  const food = weighFoodKg_(payload, slug, w.date, w.kg);
+  upsertWeight_(slug, w.date, Math.round((w.kg - food) * 10) / 10, "client", payload.gym, { raw_kg: w.kg, food_kg: food });
+  return { weights: weightsFor_(slug), weightTrend: weightTrend_(slug), weighIns: weighInsReply_(member), foodKg: food };
 }
 
 /** Every weigh-in with its gym, for the workout screens. */

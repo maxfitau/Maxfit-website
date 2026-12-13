@@ -2286,6 +2286,36 @@ a.workout__exercise-name-link {
   margin: 0;
 }
 
+/* The way out of the done screen (2026-12-14): Back to Home, or log another workout. */
+.workout__done-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.workout__done-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 56px;
+  padding: 0 20px;
+  font-family: var(--font-body);
+  font-size: 17px;
+  font-weight: 700;
+  text-decoration: none;
+  color: #fff;
+  background: var(--red, #e00000);
+  border: 2px solid var(--red, #e00000);
+  border-radius: 999px;
+}
+
+.workout__done-btn--ghost {
+  color: var(--white, #fff);
+  background: transparent;
+  border-color: var(--line-strong, rgba(255, 255, 255, 0.28));
+}
+
 @media (min-width: 560px) {
   .card.workout {
     max-width: 480px;

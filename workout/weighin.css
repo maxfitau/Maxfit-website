@@ -198,3 +198,12 @@
 .bw-list {
   margin-top: var(--s3);
 }
+
+
+/* Food still on board, under a weigh-in box (2026-12-14). */
+.bw-food { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.bw-food[hidden], .bw-real[hidden] { display: none; }
+.bw-food__row { display: flex; align-items: center; gap: 12px; min-height: 48px; font-size: 16px; color: #fff; cursor: pointer; }
+.bw-food__row input { width: 22px; height: 22px; flex: none; accent-color: #e00000; }
+.bw-real { margin: 0; font-size: 16px; font-weight: 700; color: #fff; }
+.bw-row__food { display: block; font-size: 14px; opacity: 0.75; }

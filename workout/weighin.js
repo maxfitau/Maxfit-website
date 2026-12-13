@@ -100,7 +100,7 @@ const BodyWeight = (function () {
           const reply =
             item.op === "delete"
               ? await MacroApi.call("deleteWeight", { date: item.date, gym: item.gym })
-              : await MacroApi.call("logWeight", { kg: item.kg, date: item.date, gym: item.gym });
+              : await MacroApi.call("logWeight", Object.assign({ kg: item.kg, date: item.date, gym: item.gym }, item.foodKg > 0 ? { foodKg: item.foodKg } : {}));
           if (reply && Array.isArray(reply.weighIns)) {
             // The server's list is the truth, plus anything still waiting behind this one.
             list = reply.weighIns;
@@ -125,7 +125,12 @@ const BodyWeight = (function () {
 
   function applyLocal(item) {
     list = list.filter((r) => !(r.date === item.date && sameGym(r.gym, item.gym)));
-    if (item.op !== "delete") list.push({ date: item.date, kg: item.kg, by: "client", gym: item.gym || "" });
+    if (item.op !== "delete") {
+      const food = item.foodKg > 0 ? item.foodKg : 0;
+      const real = { date: item.date, kg: Math.round((item.kg - food) * 10) / 10, by: "client", gym: item.gym || "" };
+      if (food) Object.assign(real, { rawKg: item.kg, foodKg: food });
+      list.push(real);
+    }
     sortList();
   }
 
@@ -153,6 +158,72 @@ const BodyWeight = (function () {
   const forGym = (gym) => list.filter((r) => sameGym(r.gym, gym));
   const onDay = (date, gym) => list.find((r) => r.date === date && sameGym(r.gym, gym)) || null;
 
+  // ---- Food on board (2026-12-14) ------------------------------------------------
+  // A scale reads the food and drink still in you. The server estimates how much of what's been logged in
+  // Fuel is still on board (recent meals count most), and takes that off a weigh-in done today, so a
+  // reading after lunch lines up with one before breakfast. Each scale still reads a bit differently:
+  // that's why readings are kept per gym.
+
+  let lastQuote = null; // { at, food }
+
+  /** { kg, items, lastHours } for right now, or null (offline, or no Fuel link). Cached for a minute. */
+  async function quote() {
+    if (!linked()) return null;
+    if (lastQuote && Date.now() - lastQuote.at < 60000) return lastQuote.food;
+    try {
+      const reply = await MacroApi.call("weightQuote");
+      lastQuote = { at: Date.now(), food: reply.food || null };
+      return lastQuote.food;
+    } catch (err) {
+      return null;
+    }
+  }
+
+  /**
+   * The "take off food still on board" tick under a weigh-in box. Hidden until the estimate arrives (and
+   * when there's under 0.1 kg to take off). getFoodKg() is what to send with the save: 0 when it's off.
+   */
+  function foodControl(input) {
+    const wrap = document.createElement("div");
+    wrap.className = "bw-food";
+    wrap.hidden = true;
+    const row = document.createElement("label");
+    row.className = "bw-food__row";
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = true;
+    const text = document.createElement("span");
+    row.append(box, text);
+    const note = document.createElement("p");
+    note.className = "bw-hint";
+    const real = document.createElement("p");
+    real.className = "bw-real";
+    real.hidden = true;
+    wrap.append(row, note, real);
+    let food = null;
+    const update = () => {
+      const res = check(input.value, "", "");
+      const on = !wrap.hidden && box.checked && food;
+      if (!on || res.kg == null) {
+        real.hidden = true;
+        return;
+      }
+      real.textContent = `Real weight about ${fmt(Math.max(KG_MIN, res.kg - food.kg))} kg (scale ${fmt(res.kg)}, food −${fmt(food.kg)})`;
+      real.hidden = false;
+    };
+    quote().then((q) => {
+      if (!q || !(q.kg >= 0.1)) return;
+      food = q;
+      text.textContent = `Take off food still on board: −${fmt(q.kg)} kg`;
+      note.textContent = `${q.items} food item${q.items === 1 ? "" : "s"} logged recently, the latest ${q.lastHours === 0 ? "just now" : q.lastHours + " h ago"}. It's an estimate: food takes a few hours to leave your stomach, so recent meals count most.`;
+      wrap.hidden = false;
+      update();
+    });
+    box.addEventListener("change", update);
+    input.addEventListener("input", update);
+    return { el: wrap, getFoodKg: () => (!wrap.hidden && box.checked && food ? food.kg : 0) };
+  }
+
   /** The latest reading on this gym's scale before `date` (or ever), for the hint. */
   function lastAt(gym, date) {
     const mine = forGym(gym).filter((r) => !date || r.date < date);
@@ -177,9 +248,11 @@ const BodyWeight = (function () {
     return { kg: kg, error: "", warning: warning };
   }
 
-  /** Saves (or replaces) the reading for this day and scale. Shown straight away; sent when there's signal. */
-  async function save({ kg, date, gym }) {
+  /** Saves (or replaces) the reading for this day and scale. Shown straight away; sent when there's signal.
+   *  kg is what the scale said; foodKg (optional) is the food-on-board estimate the server takes off it. */
+  async function save({ kg, date, gym, foodKg }) {
     const item = { op: "save", id: who().id, kg: kg, date: date, gym: gym || "", t: Date.now() + Math.random() };
+    if (foodKg > 0) item.foodKg = foodKg;
     applyLocal(item);
     writeCache();
     writeQueue(readQueue().concat(item));
@@ -238,6 +311,12 @@ const BodyWeight = (function () {
       const where = document.createElement("small");
       where.textContent = [label(r.gym), options.showDate === false ? "" : dayText(r.date)].filter(Boolean).join(" · ");
       text.append(kg, where);
+      if (r.foodKg > 0) {
+        const food = document.createElement("small");
+        food.className = "bw-row__food";
+        food.textContent = `Scale ${fmt(r.rawKg)} kg, food −${fmt(r.foodKg)} kg`;
+        text.append(food);
+      }
       const actions = document.createElement("div");
       actions.className = "bw-row__actions";
       actions.append(button("Edit", "", editing), button("Delete", "", deleting));
@@ -341,5 +420,5 @@ const BodyWeight = (function () {
     return row;
   }
 
-  return { available, linked, load, flush, readings, forGym, onDay, lastAt, check, save, remove, rowEl, dayText, label, fmt, NO_GYM_LABEL, KG_MIN, KG_MAX };
+  return { available, linked, load, flush, readings, forGym, onDay, lastAt, check, quote, foodControl, save, remove, rowEl, dayText, label, fmt, NO_GYM_LABEL, KG_MIN, KG_MAX };
 })();

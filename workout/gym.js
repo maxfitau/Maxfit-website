@@ -266,10 +266,15 @@ const GymPicker = (() => {
    * they had).
    */
   function open(opts) {
-    const { shared, current, onPick, onBack } = opts;
+    const { shared, current, onPick, onBack, onClose } = opts;
     const choose = (name) => {
       close();
       onPick(name);
+    };
+    // Closing without choosing (backdrop, Escape, Cancel) keeps what they had; onClose lets the caller carry on.
+    const closeKeeping = () => {
+      close();
+      if (onClose) onClose();
     };
     const isCurrent = (name) => Boolean(current) && gymKey(name) === gymKey(current);
     const suburbOf = (name) => {
@@ -278,7 +283,7 @@ const GymPicker = (() => {
     };
 
     const main = () => {
-      dismiss = onBack ? null : close;
+      dismiss = onBack ? null : closeKeeping;
       const options = el("div", "workout__gym-options");
       recents(shared).forEach((name) => options.appendChild(option(name, suburbOf(name), () => choose(name), isCurrent(name))));
       GYM_ALWAYS.forEach((name) => options.appendChild(option(name, "", () => choose(name), isCurrent(name))));
@@ -289,12 +294,13 @@ const GymPicker = (() => {
       const out = button("workout__gym-link", onBack ? "Back" : "Cancel", () => {
         close();
         if (onBack) onBack();
+        else if (onClose) onClose();
       });
       show("Where are you training today?", [options, out]);
     };
 
     const find = () => {
-      dismiss = onBack ? null : close;
+      dismiss = onBack ? null : closeKeeping;
       const search = el("input", "workout__else-text-input");
       search.type = "search";
       search.placeholder = "Gym name or suburb";
@@ -314,7 +320,7 @@ const GymPicker = (() => {
     };
 
     const addForm = (typed) => {
-      dismiss = onBack ? null : close;
+      dismiss = onBack ? null : closeKeeping;
       const field = (labelText, input) => {
         const wrap = el("label", "workout__gym-field");
         wrap.append(el("span", "workout__gym-field-label", labelText), input);
@@ -356,6 +362,91 @@ const GymPicker = (() => {
     main();
   }
 
+  /**
+   * "Weigh in?" (2026-12-14, Max): asked right after the venue at the start of a workout, so the weight is
+   * logged before the training, not remembered at the end. One tap for "same as last time at this gym",
+   * the keyboard opens ready to type, and it's saved straight away (and queued if there's no signal).
+   * Skipped when weight isn't available (no Fuel link, hidden), already logged today at this gym, or opts.skip.
+   * opts: gym, date (defaults to today), skip, onDone.
+   */
+  function askWeight(opts) {
+    const done = () => {
+      close();
+      if (opts.onDone) opts.onDone();
+    };
+    const date = opts.date || sydneyDateStr();
+    const gym = opts.gym || "";
+    if (opts.skip || typeof BodyWeight === "undefined" || !BodyWeight.available()) {
+      if (opts.onDone) opts.onDone();
+      return;
+    }
+    if (BodyWeight.onDay(date, gym)) {
+      if (opts.onDone) opts.onDone();
+      return;
+    }
+    dismiss = done; // tapping outside is "skip"
+    const input = el("input", "bw-input");
+    input.type = "text";
+    input.inputMode = "decimal";
+    input.autocomplete = "off";
+    input.setAttribute("aria-label", "Your weight in kilograms");
+    const unit = el("span", "bw-unit", "kg");
+    const field = el("div", "bw-field");
+    field.append(input, unit);
+    const hint = el("p", "bw-hint");
+    const msg = el("p", "bw-msg");
+    msg.setAttribute("role", "alert");
+    msg.hidden = true;
+    const where = gym || "this scale";
+    const nodes = [];
+    const paint = () => {
+      const last = BodyWeight.lastAt(gym, date);
+      input.placeholder = last ? BodyWeight.fmt(last.kg) : "e.g. 82.4";
+      hint.textContent = last ? `Last at ${where}: ${BodyWeight.fmt(last.kg)} kg, ${BodyWeight.dayText(last.date)}.` : gym ? `Your first reading at ${gym}.` : "Optional.";
+      same.hidden = !last;
+      if (last) same.textContent = `Same as last time: ${BodyWeight.fmt(last.kg)} kg`;
+      same.onclick = () => {
+        input.value = last ? BodyWeight.fmt(last.kg) : "";
+        input.dispatchEvent(new Event("input"));
+        input.focus();
+      };
+    };
+    const same = button("bw-btn", "", () => {});
+    const food = BodyWeight.foodControl(input); // takes off the food still on board, once the estimate arrives
+    const save = async () => {
+      const res = BodyWeight.check(input.value, gym, date);
+      if (!input.value.trim()) return done();
+      if (res.error || res.kg == null) {
+        msg.textContent = res.error;
+        msg.classList.add("bw-msg--error");
+        msg.hidden = false;
+        return;
+      }
+      saveBtn.disabled = true;
+      try {
+        await BodyWeight.save({ kg: res.kg, date, gym, foodKg: food.getFoodKg() });
+      } catch (err) {
+        // Queued on the phone either way; never in the way of the workout.
+      }
+      done();
+    };
+    input.addEventListener("input", () => {
+      const res = BodyWeight.check(input.value, gym, date);
+      msg.hidden = !(res.error || res.warning);
+      msg.textContent = res.error || res.warning;
+      msg.classList.toggle("bw-msg--error", Boolean(res.error));
+    });
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") save();
+    });
+    const saveBtn = button("workout__sheet-done", "Save weight", save);
+    nodes.push(el("p", "workout__gym-confirm", "Quick weigh-in before you start. It's saved for " + where + "."), field, same, hint, msg, food.el, saveBtn, button("workout__gym-link", "Skip", done));
+    show("Weigh in?", nodes);
+    paint();
+    BodyWeight.load().then(paint); // the last reading may arrive a moment later
+    setTimeout(() => input.focus(), 50);
+  }
+
   /** Asked before changing gym once sets are saved: those stay where they were done. */
   function confirmChange(oldName, newName, onYes) {
     dismiss = close;
@@ -369,5 +460,5 @@ const GymPicker = (() => {
     ]);
   }
 
-  return { load, open, close, confirmChange, pill, add, flush, defaultGym, remember, recents, offered, historyGyms, isHidden, canonical, queue };
+  return { load, open, close, askWeight, confirmChange, pill, add, flush, defaultGym, remember, recents, offered, historyGyms, isHidden, canonical, queue };
 })();

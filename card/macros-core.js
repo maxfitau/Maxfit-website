@@ -628,6 +628,69 @@ const MacroCore = (function () {
     };
   }
 
+  // ---------------------------------------------------------------------------
+  // Food still on board (2026-12-14, Max): a scale reads food and drink that hasn't left yet, so a weigh-in
+  // after lunch is heavier than one before breakfast. This estimates how much of what they've logged is
+  // still in them, so the weigh-in can be turned into a "real" (empty) weight. An estimate, never exact:
+  //   - the grams are the logged amounts; if one has no grams, they're worked out from its macros
+  //     (protein + carbs + fat are roughly 30% of what's on the plate, the rest is mostly water);
+  //   - recency: the whole amount counts for the first half hour, then it halves every 3 hours
+  //     (stomach and gut emptying), and anything over 16 hours old no longer counts;
+  //   - the log time stands in for the eating time, and drinks that aren't logged aren't counted;
+  //   - never more than 2.5 kg.
+  // ---------------------------------------------------------------------------
+
+  const FOOD_FULL_HOURS = 0.5;
+  const FOOD_HALF_LIFE_HOURS = 3;
+  const FOOD_MAX_HOURS = 16;
+  const FOOD_MAX_KG = 2.5;
+  const FOOD_MACRO_SHARE = 0.3;
+
+  /** "2026-12-14 13:05:00" (Sydney) to milliseconds on a common clock, or null. */
+  function stampMs_(stamp) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/.exec(String(stamp || ""));
+    return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)) : null;
+  }
+
+  /** How much of one entry's weight is still on board after `hours`. */
+  function foodRetained(hours) {
+    if (!(hours <= FOOD_MAX_HOURS)) return 0;
+    if (hours <= FOOD_FULL_HOURS) return 1;
+    return Math.pow(0.5, (hours - FOOD_FULL_HOURS) / FOOD_HALF_LIFE_HOURS);
+  }
+
+  /** The grams of an entry: what was logged, else estimated from its macros. */
+  function foodGrams(e) {
+    const g = num_(e.grams);
+    if (g > 0) return Math.min(g, 1500);
+    const dry = num_(e.protein_g) + num_(e.carbs_g) + num_(e.fat_g);
+    return Math.min(dry / FOOD_MACRO_SHARE, 1000);
+  }
+
+  /**
+   * entries: [{ grams, protein_g, carbs_g, fat_g, created_at }] (created_at "yyyy-MM-dd HH:mm:ss", Sydney);
+   * now: the same format. Returns { kg (to 0.1), grams, items, lastHours }.
+   */
+  function foodOnBoard(entries, now) {
+    const nowMs = stampMs_(now);
+    const out = { kg: 0, grams: 0, items: 0, lastHours: null };
+    if (nowMs == null) return out;
+    let grams = 0;
+    (entries || []).forEach((e) => {
+      const t = stampMs_(e.created_at);
+      if (t == null) return;
+      const hours = Math.max(0, (nowMs - t) / 3600000);
+      const keep = foodRetained(hours);
+      if (keep <= 0.01) return;
+      grams += foodGrams(e) * keep;
+      out.items++;
+      if (out.lastHours == null || hours < out.lastHours) out.lastHours = Math.round(hours * 10) / 10;
+    });
+    out.grams = Math.round(Math.min(grams, FOOD_MAX_KG * 1000));
+    out.kg = Math.round(Math.min(grams / 1000, FOOD_MAX_KG) * 10) / 10;
+    return out;
+  }
+
   /** The weight step for a lift: 1 kg for light dumbbell work, 2.5 kg otherwise. */
   function liftStep(kg) {
     return Number(kg) < 20 ? 1 : 2.5;
@@ -1057,6 +1120,8 @@ const MacroCore = (function () {
     estOneRepMax: estOneRepMax,
     liftKey: liftKey,
     trainingSummary: trainingSummary,
+    foodOnBoard: foodOnBoard,
+    foodRetained: foodRetained,
     goalOptions: goalOptions,
     goalTitle: goalTitle,
     goalSentence: goalSentence,

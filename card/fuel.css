@@ -732,3 +732,8 @@ html[data-theme] #panelFuel .fx-tile__sub {
 .fuel-insight { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 12px; font: 600 16px var(--font-body); text-align: left; color: var(--text); background: transparent; border: 1px solid var(--border-strong, var(--border)); border-radius: 10px; cursor: pointer; }
 .fuel-insight small { font-weight: 500; font-size: 13px; color: var(--text-2); }
 .fuel-insight:hover { border-color: var(--red); }
+
+/* "Take off food still on board" under Fuel's weight box (2026-12-14). */
+.fuel-check { display: flex; align-items: center; gap: 12px; min-height: 48px; margin-top: 8px; font-size: 16px; cursor: pointer; }
+.fuel-check[hidden] { display: none; }
+.fuel-check input { width: 22px; height: 22px; flex: none; accent-color: #e00000; }

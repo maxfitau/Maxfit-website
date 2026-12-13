@@ -3416,6 +3416,8 @@
                   <input class="fuel-input" name="kg" type="number" inputmode="decimal" step="0.1" min="30" max="300" placeholder="Today's weight (kg)" aria-label="Today's weight in kg" />
                   <button class="fuel-btn" type="submit">Log</button>
                 </form>
+                <label class="fuel-check" data-food-row hidden><input type="checkbox" data-food-adjust checked /><span data-food-text></span></label>
+                <p class="fuel-disclaimer" data-food-note hidden></p>
                 <div class="fuel-seg fuel-seg--big" data-range>${ranges.map(([d, l]) => `<button type="button" data-days="${d}" class="${state.progressRange === d ? "is-on" : ""}">${l}</button>`).join("")}</div>
                 <div class="fuel-chart" data-weight-chart></div>
                 <p class="fuel-readout" data-weight-readout>Tap a dot for the details.</p>
@@ -3441,6 +3443,22 @@
           });
         }
         const form = body.querySelector("[data-weight-form]");
+        // Food still on board (2026-12-14): an estimate from what's logged, taken off today's weigh-in.
+        let foodQuote = null;
+        if (form) {
+          MacroApi.call("weightQuote")
+            .then((r) => {
+              const f = r.food;
+              if (!f || !(f.kg >= 0.1)) return;
+              foodQuote = f;
+              body.querySelector("[data-food-text]").textContent = `Take off food still on board: −${f.kg.toFixed(1)} kg`;
+              const note = body.querySelector("[data-food-note]");
+              note.textContent = `${f.items} food item${f.items === 1 ? "" : "s"} logged recently, the latest ${f.lastHours === 0 ? "just now" : f.lastHours + " h ago"}. An estimate, so a weigh-in after a meal lines up with one before breakfast.`;
+              body.querySelector("[data-food-row]").hidden = false;
+              note.hidden = false;
+            })
+            .catch(() => {});
+        }
         if (form) {
           form.addEventListener("submit", async (e) => {
             e.preventDefault();
@@ -3452,7 +3470,8 @@
             const btn = form.querySelector("button");
             btn.disabled = true;
             try {
-              const data = await MacroApi.call("logWeight", { kg: kg, date: MacroCore.sydneyDate() });
+              const adjust = !!(foodQuote && body.querySelector("[data-food-adjust]").checked);
+              const data = await MacroApi.call("logWeight", Object.assign({ kg: kg, date: MacroCore.sydneyDate() }, adjust ? { adjust: true } : {}));
               state.progress.weights = data.weights;
               state.weightTrend = data.weightTrend;
               render();
