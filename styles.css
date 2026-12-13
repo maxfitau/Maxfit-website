@@ -3314,3 +3314,81 @@ body.demo-open { overflow: hidden; }
   }
   .demo__phone iframe { border-radius: 0; }
 }
+
+/* ---------- Boxing, "I come to you", hidden prices (2026-12-13) ---------- */
+
+/* Things hidden on purpose (prices, see CLAUDE.md "Restoring public prices"): classes like
+   .btn and .section set their own display, so the hidden attribute needs backing up. */
+#pricing[hidden],
+.nav__links li[hidden],
+.footer li[hidden],
+.program a.btn[hidden] { display: none !important; }
+
+.hero__chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin: -10px 0 28px;
+  padding: 0;
+  list-style: none;
+}
+.hero__chips a {
+  display: inline-block;
+  padding: 8px 18px;
+  font-family: var(--font-head);
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  color: var(--white);
+  border: 1px solid var(--red);
+  border-radius: 999px;
+  background: rgba(224, 0, 0, 0.12);
+}
+.hero__chips a:hover { background: var(--red); color: var(--on-red); }
+@media (max-width: 600px) {
+  .hero__chips { margin: -6px 0 18px; gap: 8px; }
+  .hero__chips a { padding: 7px 14px; font-size: 0.9rem; letter-spacing: 1px; }
+}
+
+.program__chip-row { margin: 14px 0 6px; }
+.program__chip {
+  display: inline-block;
+  padding: 6px 14px;
+  font-family: var(--font-head);
+  font-size: 0.85rem;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--on-red);
+  background: var(--red);
+  border-radius: 999px;
+}
+.program__chip:hover { background: var(--white); color: var(--bg); }
+
+.boxing__notes,
+.mobile .boxing__notes {
+  margin: 28px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 12px;
+  max-width: 720px;
+}
+.boxing__notes li {
+  padding: 14px 18px;
+  font-size: 1.05rem;
+  color: var(--white);
+  background: var(--bg-card);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+}
+.boxing__notes li strong { color: var(--red); }
+
+.section-cta { margin-top: 32px; }
+.mobile .plan__list { margin-top: 0; }
+.boxing .class-card p { font-size: 1rem; }
+.boxing .class-card h4 { font-size: 1.15rem; }
+.enquire .section-head { margin-bottom: 28px; }
+.enquire .section-head p { font-size: 1.1rem; max-width: 560px; }
+.enquire .price-foot { justify-content: flex-start; margin-top: 0; }

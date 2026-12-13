@@ -241,6 +241,7 @@ What changes for an exempt client, everywhere `member.scope_exempt === "Y"` / `s
 - **One-time setup after pasting the new Code.gs (`2026-10-27a`):** run `setupDuoAndPricing()` once in the editor. It adds Duo Remaining, runs `setupBooking()`, switches off the 6-packs, adds the new price rows with NO pay link, and clears the pay link on the two old single rows (they charge the old $39 and $49). Nothing is shown to clients until Max pastes a new Stripe link on each row. It never touches Stripe or a balance.
 - **Stripe (done 2026-10-28, in Max's live account, no test-mode run):** seven one-off prices with the lookup keys above and a Payment Link each (quantity fixed, redirect to `/card/book.html?paid={CHECKOUT_SESSION_ID}`). Links are in the handbook under "Links clients pay through". The old $39/$49 prices' keys were renamed `old_pt_single_30_39` / `old_pt_single_45_49`. Stripe forced "Collect tax automatically" on; prices are GST-inclusive and there is no tax registration, so no amount is added (check the first real payment). Old $39/$49/$41/$52/6-pack links are NOT switched off yet. Max still pastes the links on the Prices tab.
 - **Self sign-up (`signup.html`, backend `selfSignup`):** name + email + optional phone, no password; the emailed card link is the login. Reached from the card's name screen ("New here? Create your account", added 2026-10-28) and directly. Creates a Sessions Remaining row (0 sessions), token and booking code.
+- **Public prices are hidden since 2026-12-13** (see "Restoring public prices" at the end of this file): the website lists below are only live again after following that section.
 - **Changing a price later: the website must change too.** Every place a price lives: `index.html` (Pricing section, the Duo program text, the FAQ cost answer AND its JSON-LD copy, `priceRange` in the LocalBusiness JSON-LD, the online coaching text), the Prices tab in MaxFit Bookings (Price text and Pay link), the matching Stripe price and Payment Link (lookup key stays the same), `BOOKING_PRICE_DEFAULTS` in `Code.gs`, the handbook, and this file. Fuel's own plan prices ($5.99 / $9.99) are separate (Macros project).
 - **Never create or change anything in Stripe from a session.** Give Max click-by-click steps, wait for him to send the links, test mode first.
 - **Tests:** a scratchpad harness runs the real `Code.gs` against fake sheets (87 checks: duo check-in and partner punch, sign-up fields, eligibility, who sees which price row, what a payment credits, the setup function, and duo booking and cancelling end to end) and the real booking page was driven against a fake backend. Don't commit them.
@@ -618,3 +619,68 @@ The thin red bar on the card's boot screen and on every Fuel loading moment (AI 
 - A share button (`.fx-sharebtn`, `data-act="share-day"`) sits in Fuel's header beside the date picker. It opens "Share your day" (`openShareDay` in `card/macros.js`): `card/share-day.js` (`ShareDay.render`) draws a 1080x1350 PNG in a canvas, the logo, the date, "<First name>'s day", a ring (calories, or protein when they hide calories), protein/carbs/fat bars, a "Training day / Rest day" tag when the day's targets differ, and a green "GREEN DAY" badge when `MacroCore.isGreenDay` says so. Going over a target just fills the bar: no "over" wording.
 - **Private by design:** only the totals on screen. No food names, weight, notes or link to their Fuel; nothing is uploaded. **Share** uses the phone's share sheet with the picture (`navigator.share({files})`) when the browser allows it, **Save image** downloads it otherwise. An empty day says to log something first.
 - Cache tags: `share-day.js?v=20261213a` (new, `card/index.html` only), `macros.js?v=20261213e`, `fuel.css?v=20261213c`. Tests (scratchpad): `share_ui.py` (7), `share_variants.py` (green, hidden calories, over target, no goal). **Not tested:** the real iOS/Android share sheet.
+
+## Restoring public prices (hidden 2026-12-13, front end + Code.gs `2026-12-13a`)
+
+Max asked for prices to stop showing on the public website (they depend on how and where someone trains). Nothing was deleted: the pricing section is still in `index.html` with the `hidden` attribute, and every comment that says `<!-- PRICES HIDDEN 2026-12-13, see CLAUDE.md "Restoring public prices" -->` marks a spot to undo. Prices stay everywhere a person sees them as they agree to pay: Stripe checkout and its payment links, the Book page's Buy buttons and confirmation, the signed-in app, the handbook for existing clients. Stripe was not touched.
+
+**What was hidden or changed (all in `index.html` unless noted):**
+1. The **Pricing section** (`#pricing`): `hidden` attribute added. In its place a short **"Find the right fit for you" block** (`#enquire`) says "Pricing depends on how and where you train. Get in touch and Max will run you through it", with **Enquire now** and **Book a duo session** buttons.
+2. The **Pricing nav link** and **Pricing footer link**: `<li hidden>`. "Boxing" and "I come to you" links were added beside them.
+3. The program card's **See pricing** button (One-on-One): `hidden`; an "Enquire now" button and the "Pricing depends..." line replace it.
+4. **Duo Sessions** program text lost "$50 per person for 30 minutes, $60 for 45 or $75 for 60" (the old paragraph is in an HTML comment right under it).
+5. **Online Coaching** program text lost "$40 a week." (in a comment under it).
+6. The **FAQ answer "How much does personal training cost..."** now says pricing depends and to get in touch (old answer in a comment under it), plus its **JSON-LD copy**.
+7. The **LocalBusiness JSON-LD** lost `"priceRange": "$30-$110"` (JSON-LD can't be hidden). The meta description and OG tags never carried a price.
+8. CSS: `styles.css` has a block at the end (`#pricing[hidden]`, `.nav__links li[hidden]`, `.footer li[hidden]`, `.program a.btn[hidden]`) that keeps the hidden things hidden. `styles.css?v=20261213a`.
+
+**To put prices back (do in this order):**
+1. `index.html`: delete the `hidden` attribute from `<section ... id="pricing" hidden>`; delete `hidden` from the two `<li hidden><a href="#pricing">Pricing</a></li>` (nav and footer); delete `hidden` from `<a href="#pricing" class="btn btn--outline btn--sm" hidden>See pricing</a>`.
+2. Delete the whole `#enquire` section (its comment says so) and the "Pricing depends on how and where you train..." paragraph and "Enquire now" button on the One-on-One card (or keep them if you like the wording).
+3. **Duo program text:** replace its paragraph with the old one in the comment below it:
+   `Train with a friend, partner or family member. One coach, two people, one session built around both of you at a park or gym near you. $50 per person for 30 minutes, $60 for 45 or $75 for 60, and one of you books and pays for the session.`
+   **Online Coaching:** put ` $40 a week.` back on the end of its text (after "adjust as you progress.").
+4. **FAQ #1:** replace the answer paragraph with:
+   `<p class="program__desc">One-on-one sessions are $70 for 30 minutes, $90 for 45 and $110 for 60. Duo sessions (two people, one coach) are $50, $60 or $75 per person. Group classes are $30 a class and online coaching is $40 a week. Your first session is free, there are no lock-in contracts and no hidden fees. Full pricing is in the Pricing section above.</p>`
+   and in the FAQ JSON-LD (`"name": "How much does personal training cost in Inner West Sydney?"`) replace its `"text"` with:
+   `"text": "One-on-one sessions are $70 for 30 minutes, $90 for 45 and $110 for 60. Duo sessions (two people, one coach) are $50, $60 or $75 per person. Group classes are $30 a class and online coaching is $40 a week. Your first session is free, there are no lock-in contracts and no hidden fees."`
+5. **LocalBusiness JSON-LD:** add `"priceRange": "$30-$110",` back (after `"areaServed": [...]`, keeping the commas valid). The exact old block, for reference, is:
+```json
+{
+  "@context": "https://schema.org",
+  "@type": "LocalBusiness",
+  "name": "MaxFit",
+  "image": "https://maxfit.now/assets/images/maxfit-logo.png",
+  "description": "Science-based personal training in Inner West Sydney. One-on-one coaching, online programs, and group classes at local parks. WeFlex accredited, inclusive coaching for every ability.",
+  "address": {
+    "@type": "PostalAddress",
+    "addressLocality": "Sydney",
+    "addressRegion": "NSW",
+    "addressCountry": "AU"
+  },
+  "email": "maxfrenchfitness@gmail.com",
+  "url": "https://maxfit.now",
+  "areaServed": [
+    { "@type": "City", "name": "Haberfield" },
+    { "@type": "City", "name": "Newtown" },
+    { "@type": "City", "name": "Edgecliff" },
+    { "@type": "City", "name": "Glebe" }
+  ],
+  "priceRange": "$30-$110"
+}
+```
+   (Keep the new `description`, `areaServed` additions and `makesOffer`; the only price thing in the old block is `priceRange`. If a price should ride on an offer, give each `makesOffer` item a `priceSpecification` only once the prices are final.)
+6. The old meta description (no price in it) was: `MaxFit · Inner West Sydney personal training. WeFlex accredited, inclusive coaching for every ability. One-on-one coaching using science-based principles tailored to your exact goals, to achieve maximal results with minimum fuss. Ignite your fitness journey today.`
+7. Check the prices on the page still match the booking Prices tab, Stripe, `BOOKING_PRICE_DEFAULTS` in `Code.gs` and the handbook (see "Changing a price later" under Pricing above). Bump `styles.css?v=`.
+
+**Not hidden on purpose:** "Your first session is free" (an offer, not a price), the Book page and signed-in app prices, Stripe, the handbook. The `#pricing` section's text is still in the page source (`hidden`, so nobody sees it and it isn't rendered); delete it from the source instead if Max would rather it wasn't crawlable at all.
+
+## Boxing and "I come to you" on the website (built 2026-12-13)
+
+- **Sections (`index.html`, straight after "Three steps"):** `#boxing` ("Boxing with Max": pad work, bag work, footwork, combos; all levels and ages; non-contact, no sparring; at the gym, your home or a park; Max brings pads and gloves; "Rounds, timer and combos in your MaxFit app"; gloves/gear worded as "just ask Max", never buy/shop/sell, no prices; no boxing qualification claimed) and `#mobile` ("I come to you": pick a time, tell Max where, he rides over; home, apartment gym or park; "anywhere within about a 20-minute ride of Leichhardt, most of the Inner West" with no suburb list or radius; a travel fee applies, Max confirms it on enquiry, no dollar figure). CTAs: `join.html?interest=boxing&src=boxing` and `join.html?src=mobile&mobile=1`.
+- **Elsewhere:** hero chips ("Boxing coaching", "I come to you"), a Boxing program card (programs renumbered 01-05), an "I come to you available" chip on One-on-One, Duo and Boxing, nav and footer links, four new FAQs (boxing, come to my house or a park, travel fee, gloves and gear; the old "Can you train me at home or in the park?" became "Can you come to my house or a park?" and "What areas do you serve?" mentions the ride), all mirrored in the FAQ JSON-LD (tested: page questions equal JSON-LD questions).
+- **SEO:** title "Personal Trainer & Boxing Coach, Inner West Sydney | MaxFit"; meta description and new OG tags (`og:title/description/type/url/image`, `twitter:card`) cover boxing and mobile with no price; LocalBusiness JSON-LD has the new description, `areaServed` (Inner West Sydney NSW, Leichhardt NSW 2040 as the base, plus the existing suburbs) and `makesOffer` for boxing, mobile and one-on-one with no prices. No invented radius.
+- **Sign-up form (`join.html`, `join.js`, `join.css`):** "Boxing coaching" added to What are you interested in; two ticks, **Mobile — at my home or a park** and **Gloves or MaxFit gear**; ticking Mobile shows an optional **Suburb** (never blocks a suburb outside the area). `?mobile=1` pre-ticks Mobile. Sent as `extras: ["mobile","gear"]` and `suburb`.
+- **Backend (`Code.gs` `2026-12-13a`, `handleSignup_`):** `LEAD_INTERESTS.boxing`, `LEAD_EXTRAS`, a new Leads column **Suburb** (`LEADS_SUBURB_COLUMN`, added by `ensureColumns_` on the first sign-up). **Interested In** now reads like "Boxing coaching + Mobile (at their home or a park) + Gloves or MaxFit gear". Max's lead email shows the interests and, for Mobile, "Suburb: ... (Max comes to them, about a 20-minute ride of Leichhardt, travel fee to confirm)". `?src=boxing` / `?src=mobile` show as "Boxing section" / "I come to you section" in "Came from". Extras and suburb are cleaned server-side (unknown values ignored, suburb cut to 60 chars, suburb only kept when Mobile is ticked).
+- **Cache tags:** `styles.css?v=20261213a` (`index.html`), `join.css`/`join.js` `?v=20261213a` (`join.html`).
+- **Tested** (scratchpad, headless Chrome): `signup_backend.py` runs the real `Code.gs` on fake sheets (23 checks: Suburb column, interests, email text, source names, far suburb, junk values, old form, duplicate, honeypot); `site_part2.py` (54 checks at 360, 390, 768 and 1440: no `$` in the visible text, pricing not rendered, no visible link to `#pricing`, no sideways scroll, new sections render, nav fits, both JSON-LD blocks parse with no price, FAQ matches JSON-LD, meta and OG, CTAs, banned words); `site_shots2.py` (join form behaviour). **Not tested:** a real phone, the real Leads sheet or a real email.

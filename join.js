@@ -47,6 +47,10 @@ const els = {
   goals: document.getElementById("joinGoals"),
   interest: document.getElementById("joinInterest"),
   partnerField: document.getElementById("joinPartnerField"),
+  mobile: document.getElementById("joinMobile"),
+  gear: document.getElementById("joinGear"),
+  suburbField: document.getElementById("joinSuburbField"),
+  suburb: document.getElementById("joinSuburb"),
   partner: document.getElementById("joinPartner"),
   website: document.getElementById("joinWebsite"),
   submit: document.getElementById("joinSubmit"),
@@ -89,6 +93,16 @@ function syncPartnerField() {
 })();
 els.interest.addEventListener("change", syncPartnerField);
 
+// "I come to you" (2026-12-13): ticking Mobile shows an optional suburb. A suburb outside Max's
+// area is never blocked: he decides. The site's "Book a session at your place" link opens
+// with ?mobile=1 so it's already ticked.
+function syncSuburbField() {
+  els.suburbField.hidden = !els.mobile.checked;
+}
+if (params.get("mobile") === "1") els.mobile.checked = true;
+syncSuburbField();
+els.mobile.addEventListener("change", syncSuburbField);
+
 els.form.addEventListener("submit", async (event) => {
   event.preventDefault();
 
@@ -121,6 +135,8 @@ els.form.addEventListener("submit", async (event) => {
         goals,
         interest: els.interest.value,
         partnerName: els.interest.value === "duo" ? els.partner.value.trim() : "",
+        extras: [els.mobile.checked ? "mobile" : "", els.gear.checked ? "gear" : ""].filter(Boolean),
+        suburb: els.mobile.checked ? els.suburb.value.trim() : "",
         referralCode,
         src: sourceTag(),
         fromHost: referrerHost(),

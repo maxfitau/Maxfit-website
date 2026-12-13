@@ -35,7 +35,7 @@ const GYM_ALWAYS_ = ["Home", "Park / outdoors"]; // always offered by the app; n
 // Changes whenever this file does, and is shown when you open the deployed
 // URL in a browser (see doGet) — the quick way to tell whether a redeploy
 // actually took, instead of guessing from behaviour.
-const BACKEND_VERSION = "2026-12-10b";
+const BACKEND_VERSION = "2026-12-13a";
 
 function getSheetByGid_(gid) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -1096,7 +1096,11 @@ function handleSignup_(payload) {
   const email = String(payload.email || "").trim();
   const goals = String(payload.goals || "").trim();
   const referralCode = String(payload.referralCode || "").trim();
-  const interest = LEAD_INTERESTS[String(payload.interest || "").trim()] || "";
+  const program = LEAD_INTERESTS[String(payload.interest || "").trim()] || "";
+  const extraKeys = (Array.isArray(payload.extras) ? payload.extras : []).map((k) => String(k)).filter((k, i, all) => LEAD_EXTRAS[k] && all.indexOf(k) === i);
+  // Interested In reads like "Boxing coaching + Mobile (at their home or a park) + Gloves or MaxFit gear".
+  const interest = [program].concat(extraKeys.map((k) => LEAD_EXTRAS[k])).filter(Boolean).join(" + ");
+  const suburb = extraKeys.indexOf("mobile") >= 0 ? cleanNote_(String(payload.suburb || "").trim(), 60) : "";
   const partnerName = cleanNote_(String(payload.partnerName || "").trim(), 80);
   // join.js also says which tagged link (?src=) and which site the visitor
   // came from; the wording for Max is worked out below, after the referrer
@@ -1148,13 +1152,14 @@ function handleSignup_(payload) {
   // ever fails the sign-up still goes through, just without the column.
   let header = leadsHeader;
   try {
-    header = ensureColumns_(leadsSheet, [LEADS_SOURCE_COLUMN, LEADS_INTEREST_COLUMN, LEADS_PARTNER_COLUMN]);
+    header = ensureColumns_(leadsSheet, [LEADS_SOURCE_COLUMN, LEADS_INTEREST_COLUMN, LEADS_PARTNER_COLUMN, LEADS_SUBURB_COLUMN]);
   } catch (err) {
     header = leadsHeader;
   }
   col.source = findColumn_(header, LEADS_SOURCE_COLUMN);
   col.interest = findColumn_(header, LEADS_INTEREST_COLUMN);
   col.partner = findColumn_(header, LEADS_PARTNER_COLUMN);
+  col.suburb = findColumn_(header, LEADS_SUBURB_COLUMN);
 
   const today = Utilities.formatDate(new Date(), TIMEZONE, "yyyy-MM-dd");
   const newRow = new Array(header.length).fill("");
@@ -1166,10 +1171,11 @@ function handleSignup_(payload) {
   if (col.goals >= 0) newRow[col.goals] = goals;
   if (col.source >= 0) newRow[col.source] = source.label;
   if (col.interest >= 0) newRow[col.interest] = interest;
-  if (col.partner >= 0) newRow[col.partner] = interest === LEAD_INTERESTS.duo ? partnerName : "";
+  if (col.partner >= 0) newRow[col.partner] = program === LEAD_INTERESTS.duo ? partnerName : "";
+  if (col.suburb >= 0) newRow[col.suburb] = suburb;
   leadsSheet.appendRow(newRow);
 
-  notifyNewLead_({ name, phone, email, goals, referrerName, source, interest, partnerName: interest === LEAD_INTERESTS.duo ? partnerName : "" });
+  notifyNewLead_({ name, phone, email, goals, referrerName, source, interest, suburb, mobile: extraKeys.indexOf("mobile") >= 0, partnerName: program === LEAD_INTERESTS.duo ? partnerName : "" });
 
   return jsonResponse_({ status: "success", referrerName: referrerName });
 }
@@ -1597,7 +1603,15 @@ const LEAD_INTERESTS = {
   "duo": "Duo",
   "group": "Group classes",
   "online": "Online coaching",
+  "boxing": "Boxing coaching",
 };
+// Ticks beside it on join.html (2026-12-13). Both are written into Interested In after the program.
+const LEAD_EXTRAS = {
+  mobile: "Mobile (at their home or a park)",
+  gear: "Gloves or MaxFit gear",
+};
+// Where Max would travel to, only when Mobile is ticked. Never blocks a sign-up: Max decides.
+const LEADS_SUBURB_COLUMN = "Suburb";
 
 // ?src=<tag> on a link Max shares himself (join.html?src=instagram) shows up
 // in the lead email under the name here. A tag that isn't listed still works:
@@ -1618,6 +1632,8 @@ const LEAD_SOURCE_TAGS = {
   whatsapp: "WhatsApp",
   email: "Email",
   tiktok: "TikTok",
+  boxing: "Boxing section",
+  mobile: "I come to you section",
 };
 
 /**
@@ -1717,6 +1733,7 @@ function notifyNewLead_(lead) {
     if (lead.referrerName) lines.push("Referred by: " + lead.referrerName);
     if (lead.interest) lines.push("Interested in: " + lead.interest);
     if (lead.partnerName) lines.push("Duo partner: " + lead.partnerName);
+    if (lead.mobile) lines.push("Suburb: " + (lead.suburb || "not given") + "  (mobile: Max comes to them, about a 20-minute ride of Leichhardt, travel fee to confirm)");
     if (lead.goals) lines.push("Goals: " + lead.goals);
 
     // The "New MaxFit lead: <name>" start is unchanged, so anything matching

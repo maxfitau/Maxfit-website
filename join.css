@@ -87,3 +87,28 @@
 .join__field[hidden] {
   display: none;
 }
+
+/* 2026-12-13: Mobile and Gloves ticks, and the suburb that shows with Mobile. */
+.join__field[hidden] { display: none; }
+
+.join__check {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 8px 14px;
+  font-family: var(--font-body);
+  font-size: 16px;
+  color: var(--white);
+  background: var(--bg-card, #1c1c1c);
+  border: 1px solid var(--line-strong, rgba(255, 255, 255, 0.28));
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.join__check input {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  accent-color: #e00000;
+}

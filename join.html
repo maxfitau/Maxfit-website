@@ -5,14 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no" />
 <title>MaxFit — Join</title>
 <meta name="theme-color" content="#111111" />
-<meta name="description" content="Sign up for MaxFit — Inner West Sydney personal training." />
+<meta name="description" content="Sign up for MaxFit — Inner West Sydney personal training, boxing coaching and mobile sessions at your home or a park." />
 
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;500;600;700;800;900&family=Barlow:wght@400;500;600;700&display=swap" rel="stylesheet" />
 <link rel="stylesheet" href="card/styles.css?v=20261210c" />
 <link rel="stylesheet" href="checkin.css?v=20261027b" />
-<link rel="stylesheet" href="join.css?v=20261027b" />
+<link rel="stylesheet" href="join.css?v=20261213a" />
 </head>
 <body>
 
@@ -42,6 +42,7 @@
         <option value="">Not sure yet</option>
         <option value="one-on-one">One-on-one training</option>
         <option value="duo">Duo (train with a friend)</option>
+        <option value="boxing">Boxing coaching</option>
         <option value="group">Group classes</option>
         <option value="online">Online coaching</option>
       </select>
@@ -49,6 +50,16 @@
     <div class="join__field" id="joinPartnerField" hidden>
       <label class="card__label" for="joinPartner">Who will train with you?</label>
       <input class="picker__input" id="joinPartner" name="partner" type="text" maxlength="80" autocapitalize="words" placeholder="Their name" />
+    </div>
+    <div class="join__field join__checks">
+      <span class="card__label">Anything else?</span>
+      <label class="join__check"><input type="checkbox" id="joinMobile" name="mobile" /><span>Mobile — at my home or a park</span></label>
+      <label class="join__check"><input type="checkbox" id="joinGear" name="gear" /><span>Gloves or MaxFit gear</span></label>
+    </div>
+    <div class="join__field" id="joinSuburbField" hidden>
+      <label class="card__label" for="joinSuburb">Your suburb (optional)</label>
+      <input class="picker__input" id="joinSuburb" name="suburb" type="text" maxlength="60" autocapitalize="words" placeholder="e.g. Leichhardt" />
+      <p class="join__field-hint">Max comes to you within about a 20-minute ride of Leichhardt. He'll confirm if you're in range, and the travel fee.</p>
     </div>
     <div class="join__field">
       <span class="card__label">What are you looking to achieve?</span>
@@ -72,6 +83,6 @@
 </main>
 
 <script src="card/sheet.js?v=20261210a"></script>
-<script src="join.js?v=20261027b"></script>
+<script src="join.js?v=20261213a"></script>
 </body>
 </html>
