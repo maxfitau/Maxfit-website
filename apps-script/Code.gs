@@ -29,13 +29,14 @@ const LOGGED_SETS_SHEET_NAME = "Logged Sets";
 // the same reason (setupGrocerySheet() creates it, so there's no gid yet).
 const GROCERY_SHEET_NAME = "Grocery Items";
 const GYMS_SHEET_NAME = "Gyms";
-const GYMS_HEADER_ = ["On", "Gym", "Suburb", "Added By", "Added"];
+// Old Names (2026-12-13): earlier spellings of this gym, comma separated, so a phone still holding the old name lands on the new one.
+const GYMS_HEADER_ = ["On", "Gym", "Suburb", "Added By", "Added", "Old Names"];
 const GYM_ALWAYS_ = ["Home", "Park / outdoors"]; // always offered by the app; never rows on the tab
 
 // Changes whenever this file does, and is shown when you open the deployed
 // URL in a browser (see doGet) — the quick way to tell whether a redeploy
 // actually took, instead of guessing from behaviour.
-const BACKEND_VERSION = "2026-12-13a";
+const BACKEND_VERSION = "2026-12-13b";
 
 function getSheetByGid_(gid) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -2485,6 +2486,65 @@ function gymKey_(name) {
 }
 
 /**
+ * One-time (safe to re-run): make the gym names uniform, "Plus Glebe", "Plus Dulwich Hill" and so on
+ * (Max, 2026-12-13). Renames the gym on the Gyms tab (and fills a blank Suburb), keeps the old spelling
+ * in Old Names so phones still holding it resolve to the new name, and rewrites the Gym on every logged
+ * set so history, personal bests and Strength Progress stay attached to the same gym. Anything else is
+ * left alone. Run it again after adding to GYM_RENAMES_.
+ */
+const GYM_RENAMES_ = [
+  { from: "Plus Fitness", to: "Plus Glebe", suburb: "Glebe" },
+  { from: "Plus Dulwich", to: "Plus Dulwich Hill", suburb: "Dulwich Hill" },
+  { from: "Tuggeranong", to: "Plus Tuggeranong", suburb: "Tuggeranong" },
+  { from: "Plus Leichhardt", to: "Plus Leichhardt", suburb: "Leichhardt" },
+];
+
+function renameGymsUniform() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = getOrCreateSheetByName_(GYMS_SHEET_NAME, GYMS_HEADER_);
+  const header = ensureColumns_(sheet, GYMS_HEADER_);
+  const col = { gym: findColumn_(header, "Gym"), suburb: findColumn_(header, "Suburb"), oldNames: findColumn_(header, "Old Names") };
+  let renamedGyms = 0;
+  if (sheet.getLastRow() >= 2) {
+    const range = sheet.getRange(2, 1, sheet.getLastRow() - 1, header.length);
+    const rows = range.getDisplayValues();
+    rows.forEach((r) => {
+      const rule = GYM_RENAMES_.find((x) => gymKey_(x.from) === gymKey_(r[col.gym]) || gymKey_(x.to) === gymKey_(r[col.gym]));
+      if (!rule) return;
+      if (r[col.gym] !== rule.to) {
+        const olds = String(r[col.oldNames] || "").split(",").map((n) => n.trim()).filter(Boolean);
+        if (!olds.some((n) => gymKey_(n) === gymKey_(r[col.gym]))) olds.push(r[col.gym]);
+        r[col.oldNames] = olds.join(", ");
+        r[col.gym] = rule.to;
+        renamedGyms++;
+      }
+      if (!String(r[col.suburb]).trim()) r[col.suburb] = rule.suburb;
+    });
+    range.setValues(rows);
+  }
+  let renamedSets = 0;
+  const logged = ss.getSheetByName(LOGGED_SETS_SHEET_NAME);
+  if (logged && logged.getLastRow() >= 2) {
+    const lh = logged.getRange(1, 1, 1, logged.getLastColumn()).getValues()[0];
+    const gc = findColumn_(lh, "Gym");
+    if (gc >= 0) {
+      const range = logged.getRange(2, gc + 1, logged.getLastRow() - 1, 1);
+      const values = range.getValues();
+      values.forEach((v) => {
+        const rule = GYM_RENAMES_.find((x) => gymKey_(x.from) === gymKey_(v[0]));
+        if (rule && v[0] !== rule.to) {
+          v[0] = rule.to;
+          renamedSets++;
+        }
+      });
+      range.setValues(values);
+    }
+  }
+  Logger.log("Gyms renamed: " + renamedGyms + ". Logged set rows updated: " + renamedSets + ".");
+  return { renamedGyms: renamedGyms, renamedSets: renamedSets };
+}
+
+/**
  * A client adding the gym they train at ("+ Add my gym"). No PIN, like adding
  * an exercise. A near-duplicate (same name ignoring capitals, spaces and
  * punctuation) is never added twice: the one already there is sent back, even
@@ -2507,11 +2567,13 @@ function handleAddGym_(payload) {
     suburb: findColumn_(header, "Suburb"),
     addedBy: findColumn_(header, "Added By"),
     added: findColumn_(header, "Added"),
+    oldNames: findColumn_(header, "Old Names"),
   };
   const lastRow = sheet.getLastRow();
   if (lastRow >= 2) {
     const rows = sheet.getRange(2, 1, lastRow - 1, header.length).getDisplayValues();
-    const matches = rows.filter((r) => gymKey_(r[col.gym]) === key);
+    // An old spelling of a renamed gym finds the renamed one too.
+    const matches = rows.filter((r) => gymKey_(r[col.gym]) === key || String(r[col.oldNames] || "").split(",").some((n) => gymKey_(n) === key));
     // Prefer one that's switched on.
     const match = matches.find((r) => !/^n/i.test(String(r[col.on]).trim())) || matches[0];
     if (match) {

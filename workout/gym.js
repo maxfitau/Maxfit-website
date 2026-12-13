@@ -62,9 +62,14 @@ const GymPicker = (() => {
   }
 
   /** Max switched it off (On = N) and there's no visible entry with the same name. */
+  /** True when `key` is this gym's name or one of its earlier spellings. */
+  function isGym(g, key) {
+    return gymKey(g.name) === key || (g.aliases || []).some((a) => gymKey(a) === key);
+  }
+
   function isHidden(name) {
     const key = gymKey(name);
-    const matches = list.filter((g) => gymKey(g.name) === key);
+    const matches = list.filter((g) => isGym(g, key));
     return matches.length > 0 && !matches.some((g) => g.on);
   }
 
@@ -73,7 +78,7 @@ const GymPicker = (() => {
     const key = gymKey(name);
     const always = GYM_ALWAYS.find((n) => gymKey(n) === key);
     if (always) return always;
-    const match = list.find((g) => g.on && gymKey(g.name) === key) || list.find((g) => gymKey(g.name) === key) || queue().find((g) => gymKey(g.name) === key);
+    const match = list.find((g) => g.on && isGym(g, key)) || list.find((g) => isGym(g, key)) || queue().find((g) => gymKey(g.name) === key);
     return match ? match.name : name;
   }
 

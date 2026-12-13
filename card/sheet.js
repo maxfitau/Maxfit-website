@@ -382,12 +382,14 @@ function fetchGyms() {
       })
       .then((text) => {
         const [header, ...rows] = parseCSV(text);
-        const col = { on: findColumn(header, "On"), gym: findColumn(header, "Gym"), suburb: findColumn(header, "Suburb") };
+        const col = { on: findColumn(header, "On"), gym: findColumn(header, "Gym"), suburb: findColumn(header, "Suburb"), oldNames: findColumn(header, "Old Names") };
         if (col.on < 0 || col.gym < 0) return [];
         return rows
           .map((r) => ({
             name: String(r[col.gym] || "").trim(),
             suburb: col.suburb >= 0 ? String(r[col.suburb] || "").trim() : "",
+            // Earlier spellings (the Gyms tab's Old Names, comma separated) resolve to this gym.
+            aliases: col.oldNames >= 0 ? String(r[col.oldNames] || "").split(",").map((n) => n.trim()).filter(Boolean) : [],
             on: !/^n/i.test(String(r[col.on] || "").trim()), // only "N" / "No" hides one
           }))
           .filter((g) => g.name);

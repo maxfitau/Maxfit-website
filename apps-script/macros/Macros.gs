@@ -84,7 +84,7 @@
  * or change rows carrying their own id.
  */
 
-const MACROS_VERSION = "2026-12-13b";
+const MACROS_VERSION = "2026-12-13c";
 const TIMEZONE = "Australia/Sydney";
 const MAIN_SESSIONS_GID = 1169726169; // "Sessions Remaining" in the CRM sheet
 const CARD_URL = "https://maxfit.now/card/";
@@ -3867,6 +3867,38 @@ function weightsFor_(slug, rows) {
       const kg = list.length === 1 ? Number(list[0].kg) : Math.round((list.reduce((sum, w) => sum + Number(w.kg), 0) / list.length) * 10) / 10;
       return { date: date, kg: kg, by: String(list[list.length - 1].by || "") };
     });
+}
+
+/**
+ * One-time (safe to re-run), run from the editor, with Code.gs's renameGymsUniform (2026-12-13): the
+ * gym names on weigh-ins become the uniform ones ("Plus Glebe"), so each scale's readings stay together.
+ * Only the gym column of the private Weights tab is touched, and only for the gyms listed here.
+ */
+const WEIGHT_GYM_RENAMES_ = [
+  { from: "Plus Fitness", to: "Plus Glebe" },
+  { from: "Plus Dulwich", to: "Plus Dulwich Hill" },
+  { from: "Tuggeranong", to: "Plus Tuggeranong" },
+];
+
+function renameWeightGyms() {
+  const sheet = tab_("weights");
+  const header = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map((h) => String(h).trim());
+  const gc = header.indexOf("gym");
+  let changed = 0;
+  if (gc >= 0 && sheet.getLastRow() >= 2) {
+    const range = sheet.getRange(2, gc + 1, sheet.getLastRow() - 1, 1);
+    const values = range.getValues();
+    values.forEach((v) => {
+      const rule = WEIGHT_GYM_RENAMES_.find((x) => gymKey_(x.from) === gymKey_(v[0]));
+      if (rule && v[0] !== rule.to) {
+        v[0] = rule.to;
+        changed++;
+      }
+    });
+    range.setValues(values);
+  }
+  Logger.log("Weigh-in rows renamed: " + changed);
+  return changed;
 }
 
 /** "Anytime Leichhardt" and "anytime-leichhardt" are the same gym. Same rule as gymKey_ in Code.gs and gymKey in card/sheet.js. */
