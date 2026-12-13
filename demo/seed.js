@@ -216,16 +216,16 @@ const DemoSeed = {
     for (let n = -6; n <= 0; n++) {
       const d = day(n);
       log(d, "breakfast", "Rolled oats", 50, "07:30:00");
-      log(d, "breakfast", "Greek yoghurt, plain", 170, "07:31:00");
-      log(d, "breakfast", "Banana", 120, "07:32:00");
+      log(d, "breakfast", "Greek yoghurt, plain", 170, "07:30:00");
+      log(d, "breakfast", "Banana", 120, "07:30:00");
       log(d, "lunch", n % 2 ? "Tuna in springwater" : "Chicken breast, cooked", n % 2 ? 95 : 150, "12:30:00");
-      log(d, "lunch", "Wholemeal bread", 80, "12:31:00");
-      log(d, "lunch", "Avocado", 50, "12:32:00");
+      log(d, "lunch", "Wholemeal bread", 80, "12:30:00");
+      log(d, "lunch", "Avocado", 50, "12:30:00");
       if (n === 0) continue;
       log(d, "snack", n % 3 ? "Apple" : "Protein bar", n % 3 ? 150 : 60, "15:30:00");
       log(d, "dinner", n % 2 ? "Salmon fillet, cooked" : "Beef mince, lean, cooked", 140, "19:00:00");
-      log(d, "dinner", n % 2 ? "Sweet potato, baked" : "Pasta, cooked", 180, "19:01:00");
-      log(d, "dinner", "Broccoli", 90, "19:02:00");
+      log(d, "dinner", n % 2 ? "Sweet potato, baked" : "Pasta, cooked", 180, "19:00:00");
+      log(d, "dinner", "Broccoli", 90, "19:00:00");
     }
 
     [82.6, 82.3, 82.4, 81.9, 81.7, 81.5, 81.2, 81.0].forEach((kg, i) => {

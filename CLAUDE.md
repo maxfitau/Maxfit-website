@@ -579,3 +579,12 @@ Build one phase at a time. **Stop after each phase for Max to test.** At the end
 ## Coach pages on a laptop after 2.0 (fixed 2026-12-13)
 
 Max's PC showed the builder with the muscle panel covering the form. Cause: 2.0's `main.card { max-width: var(--page-max) }` (640px) beat coach-shell's full-width rule, and the bottom nav doubled up with the sidebar. Fix at the end of `card/ds.css` (>=1024px): `html[data-theme] body .coach-shell main.card { max-width: none }`, bottom nav hidden when a `.coach-shell` is present, app bar aligned to the 1280px shell. The builder and exercise manager go side by side only from 1180px up. Check coach pages at 922, 1100, 1280 and 1536px wide, not just a phone.
+
+## Fuel diary: one panel per log (built 2026-12-13)
+
+Max found two Breakfasts: the diary showed "Nothing logged" from the copy saved on the phone while the real day loaded, so he logged it again. Two fixes in `card/macros.js` and `card/fuel.css` (front end only, no `Macros.gs` change):
+
+- **Each log is its own panel.** Under Breakfast / Lunch / Dinner / Snacks, every tap of Log food shows as a card (time, total, its foods, a bin). Foods added together are grouped by their `created_at` stamps being within 3 seconds (`logGroups`), so no new column is needed. Tap a food to edit it; the bin deletes the whole log with an Undo toast (Undo re-adds the same foods to the same meal and day, new timestamps). The old "tap a meal" sheet (`openMealView`) is gone. Empty meals still add on tap.
+- **No false "Nothing logged".** `state.stale` is true while only the saved copy is on screen: empty meals shimmer, "Updating your diary…" shows, and `addItems` waits (up to 12s) for the server's day first. It clears when the server answers or the refresh fails.
+- `demo/seed.js` now gives each meal's foods one timestamp, like a real log.
+- Test: `diary_ui.py` (20 checks). `new2.py` counts `.fx-meal, .fx-slot`.

@@ -72,6 +72,7 @@
   const state = {
     loaded: false,
     loading: false,
+    stale: false, // the day on screen is the copy saved on this phone, not yet the server's
     member: null,
     targets: null,
     day: null,
@@ -318,6 +319,7 @@
     if (returnedSession) renderLoading("Switching on Fuel AI");
     else if (cached) {
       applyMe(cached);
+      state.stale = true; // the saved copy only, until the server answers
       state.loaded = true;
       state.loadedOn = MacroCore.sydneyDate();
       render();
@@ -331,6 +333,7 @@
       // already holds the newer day: keep it.
       const keepDay = cached && state.day !== dayAtStart ? state.day : null;
       applyMe(data);
+      state.stale = false;
       if (keepDay) state.day = keepDay;
       state.loaded = true;
       state.loadedOn = MacroCore.sydneyDate();
@@ -351,6 +354,11 @@
       }
     } finally {
       state.loading = false;
+      if (state.stale) {
+        // The refresh failed: keep the saved copy, but stop shimmering.
+        state.stale = false;
+        if (state.loaded) render();
+      }
     }
   }
 
@@ -584,16 +592,74 @@
       ${caption ? `<p class="fx-caption">${caption}</p>` : ""}`;
   }
 
-  /** The food diary: Breakfast, Lunch, Dinner, Snacks. Logged ones list their foods and open; empty ones add straight into that meal. */
+  /** A stamp like 2026-12-13 07:42:11 (or a date the sheet turned into one) in seconds, or null. */
+  function stampSecs(value) {
+    const text = String(value || "");
+    const m = text.match(/(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/);
+    if (m) return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) / 1000;
+    const t = Date.parse(text);
+    return Number.isNaN(t) ? null : t / 1000;
+  }
+
+  /**
+   * One meal's foods split into the separate logs they were added in: foods
+   * added together share a time (within a few seconds), so each tap of "Log food"
+   * becomes its own panel, oldest first.
+   */
+  function logGroups(items) {
+    const sorted = items.map((e, i) => ({ e, i, t: stampSecs(e.created_at) })).sort((a, b) => (a.t === b.t ? a.i - b.i : a.t == null ? 1 : b.t == null ? -1 : a.t - b.t));
+    const groups = [];
+    let last = null;
+    sorted.forEach((x) => {
+      const same = last && ((x.t == null && last.t == null) || (x.t != null && last.t != null && x.t - last.t <= 3));
+      if (same) groups[groups.length - 1].push(x.e);
+      else groups.push([x.e]);
+      last = x;
+    });
+    return groups;
+  }
+
+  /** One logged meal as its own panel: when, its foods (each opens the editor), its total and a delete. */
+  function logPanelHtml(group) {
+    const sum = MacroCore.sumTotals(group);
+    const time = firstTime(group);
+    const ids = group.map((e) => e.id).join(",");
+    const total = hideKcal() ? `${int(sum.protein_g)}g protein` : `${int(sum.kcal)} kcal`;
+    return `
+      <div class="fx-log-card">
+        <div class="fx-log-card__head">
+          <span class="fx-log-card__when">${time ? esc(time) : "Logged"}</span>
+          <span class="fx-log-card__total num">${total}</span>
+          <button class="fx-log-card__del" type="button" data-act="log-del" data-ids="${esc(ids)}" aria-label="Delete this ${group.length === 1 ? "food" : "meal"}">${MaxSvg("trash-2", 18)}</button>
+        </div>
+        ${group
+          .map(
+            (e) => `
+          <button class="fx-food" type="button" data-act="food-edit" data-id="${esc(e.id)}">
+            <span class="fx-food__main"><span class="fx-food__name">${esc(e.name)}</span><span class="fx-food__meta">${amountText(e)} · ${int(e.protein_g)}P · ${int(e.carbs_g)}C · ${int(e.fat_g)}F</span></span>
+            ${hideKcal() ? "" : `<span class="fx-food__kcal num">${int(e.kcal)}<small>kcal</small></span>`}
+          </button>`
+          )
+          .join("")}
+      </div>`;
+  }
+
+  /**
+   * The food diary: Breakfast, Lunch, Dinner, Snacks. Each logged meal is its own
+   * panel under its heading (tap a food to edit it, the bin deletes that whole log).
+   * An empty heading adds straight into that meal. While the day on screen is only
+   * the copy saved on this phone, empty headings shimmer instead of saying
+   * "Nothing logged", so a meal logged elsewhere isn't added twice.
+   */
   function mealListHtml(skeleton) {
     const entries = state.day && !skeleton ? state.day.entries : [];
     const rows = MacroCore.MEALS.map((meal) => {
       const name = MEAL_LABELS[meal];
       const icon = `<span class="fx-meal__icon">${MaxSvg(MEAL_ICONS[meal] || "utensils", 24)}</span>`;
-      if (skeleton) {
+      const items = entries.filter((e) => e.meal === meal);
+      if (skeleton || (state.stale && !items.length)) {
         return `<div class="fx-meal" aria-hidden="true">${icon}<span class="fx-meal__main"><span class="skeleton fx-skel-line"></span></span></div>`;
       }
-      const items = entries.filter((e) => e.meal === meal);
       if (!items.length) {
         return `
           <button class="fx-meal fx-meal--empty" type="button" data-act="meal-add" data-meal="${meal}" aria-label="Add ${name}">
@@ -603,17 +669,16 @@
           </button>`;
       }
       const sum = MacroCore.sumTotals(items);
-      const time = firstTime(items);
       return `
-        <button class="fx-meal" type="button" data-act="meal-open" data-meal="${meal}">
-          ${icon}
-          <span class="fx-meal__main">
-            <span class="fx-meal__name">${name}${time ? `<span class="fx-meal__time"> · ${time}</span>` : ""}</span>
-            <span class="fx-meal__foods">${esc(items.map((e) => e.name).join(", "))}</span>
-          </span>
-          <span class="fx-meal__kcal num">${hideKcal() ? `${int(sum.protein_g)}<small>g protein</small>` : `${int(sum.kcal)}<small>kcal</small>`}</span>
-          <span class="fx-meal__go">${MaxSvg("chevron-right", 20)}</span>
-        </button>`;
+        <div class="fx-slot">
+          <div class="fx-slot__head">
+            ${icon}
+            <span class="fx-meal__main"><span class="fx-meal__name">${name}</span></span>
+            <span class="fx-meal__kcal num">${hideKcal() ? `${int(sum.protein_g)}<small>g protein</small>` : `${int(sum.kcal)}<small>kcal</small>`}</span>
+            <button class="fx-slot__add" type="button" data-act="meal-add" data-meal="${meal}" aria-label="Add to ${name}">${MaxSvg("plus", 22)}</button>
+          </div>
+          ${logGroups(items).map(logPanelHtml).join("")}
+        </div>`;
     }).join("");
     return `
       <section class="fx-meals" aria-label="Food diary">
@@ -625,6 +690,7 @@
             <button type="button" data-act="day-next" aria-label="Next day"${isToday() || skeleton ? " disabled" : ""}>${MaxSvg("chevron-right", 20)}</button>
           </div>
         </div>
+        ${state.stale ? '<p class="fx-updating">Updating your diary…</p>' : ""}
         ${rows}
       </section>`;
   }
@@ -722,44 +788,6 @@
     };
   }
 
-  /** One meal's foods (tap a logged meal row): each opens the editor, plus "Add to" that meal. */
-  function openMealView(meal) {
-    const items = (state.day ? state.day.entries : []).filter((e) => e.meal === meal);
-    if (!items.length) {
-      addToMeal(meal);
-      return;
-    }
-    const sum = MacroCore.sumTotals(items);
-    openSheet(
-      `<h2 class="fuel-sheet__title" id="fuelSheetTitle">${MEAL_LABELS[meal]}</h2>
-       <p class="fuel-sheet__sub">${esc(dayLabel(state.viewDate))} · ${macroLine(sum)}</p>
-       <div class="fuel-panel">
-         ${items
-           .map(
-             (e) => `
-           <button class="fuel-entry" type="button" data-id="${esc(e.id)}">
-             <span>
-               <span class="fuel-entry__name">${esc(e.name)}</span>
-               <span class="fuel-entry__meta">${amountText(e)} · ${int(e.carbs_g)}C · ${int(e.fat_g)}F${hideKcal() ? "" : ` · ${int(e.kcal)} kcal`}</span>
-             </span>
-             <span class="fuel-entry__p">${int(e.protein_g)}<small>P</small></span>
-           </button>`
-           )
-           .join("")}
-       </div>
-       <button class="fuel-btn" type="button" data-add>+ Add to ${MEAL_LABELS[meal]}</button>`,
-      (body) => {
-        body.addEventListener("click", (e) => {
-          const row = e.target.closest("[data-id]");
-          if (row) {
-            const entry = state.day.entries.find((x) => x.id === row.dataset.id);
-            if (entry) openEdit(entry);
-          } else if (e.target.closest("[data-add]")) addToMeal(meal);
-        });
-      }
-    );
-  }
-
   /** "+" on a meal: the usual Add food chooser, with that meal already picked on the confirm screen. */
   function addToMeal(meal) {
     state.addMeal = meal;
@@ -812,7 +840,10 @@
       state.addMeal = null;
       openScanChooser();
     } else if (act === "meal-add") addToMeal(btn.dataset.meal);
-    else if (act === "meal-open") openMealView(btn.dataset.meal);
+    else if (act === "food-edit") {
+      const entry = state.day && state.day.entries.find((x) => x.id === btn.dataset.id);
+      if (entry) openEdit(entry);
+    } else if (act === "log-del") deleteLog(btn.dataset.ids.split(","));
     else if (act === "ask") openChat();
     else if (act === "mealplan") {
       if (diamondOn()) MealPlan.open(mealPlanCtx());
@@ -937,10 +968,12 @@
   }
 
   /** Adds items to the day on screen. Returns the ids of the new entries (for Undo). */
-  async function addItems(items, meal) {
+  async function addItems(items, meal, date) {
+    // The day still on its way from the server may already hold this meal: let it land first.
+    for (let waited = 0; state.loading && state.stale && waited < 12000; waited += 150) await new Promise((r) => setTimeout(r, 150));
     const before = new Set((state.day ? state.day.entries : []).map((x) => x.id));
     const data = await MacroApi.call("addEntries", {
-      log_date: state.viewDate,
+      log_date: date || state.viewDate,
       meal: meal,
       items: items.map(payloadItem),
     });
@@ -949,6 +982,32 @@
     if (data.recent) state.recent = data.recent;
     render();
     return data.day.entries.filter((x) => !before.has(x.id)).map((x) => x.id);
+  }
+
+  /** Deletes a whole logged meal (the bin on its panel). Undo puts the same foods back in the same meal and day. */
+  async function deleteLog(ids) {
+    const day = state.day;
+    const gone = day ? day.entries.filter((e) => ids.includes(e.id)) : [];
+    if (!gone.length) return;
+    const date = state.viewDate;
+    const meal = gone[0].meal;
+    const items = gone.map((e) => ({ name: e.name, grams: e.grams, per100: e.per100, source: e.source, confidence: e.confidence }));
+    try {
+      for (const id of ids) {
+        const data = await MacroApi.call("deleteEntry", { entryId: id });
+        if (state.viewDate === date) state.day = data.day;
+      }
+    } catch (err) {
+      toast(err.message);
+    }
+    render();
+    toast(gone.length === 1 ? `Deleted ${gone[0].name}` : `Deleted ${MEAL_SHORT[meal]}`, async () => {
+      try {
+        await addItems(items, meal, date);
+      } catch (err) {
+        toast(err.message);
+      }
+    });
   }
 
   async function undoAdd(ids) {
