@@ -3939,6 +3939,8 @@ function renderWorkout(shared, workoutName, exercises, opts) {
   // Where they're training: picked just now (the boxing setup screen), else
   // what this session already says, else the gym they used last.
   ctx.needsGym = workoutNeedsGym_(exercises) || restored.sets.some((s) => s.type !== "pads");
+  // Picked a moment ago (the boxing setup screen asks itself) or picked earlier in this very workout (a draft).
+  const gymSettled = !!((opts && opts.gym) || draft);
   ctx.gym = (opts && opts.gym) || (draft && draft.gym) || GymPicker.defaultGym(shared, coachMode);
   if (opts) delete opts.gym;
   ctx.needGym = () => {
@@ -4075,8 +4077,10 @@ function renderWorkout(shared, workoutName, exercises, opts) {
   document.body.classList.add("is-training");
 
   renderCurrentView(ctx, takeTypedTrip_(key));
-  // Their first workout ever: ask where they are before the first set.
-  if (ctx.needsGym && !ctx.gym) changeGym_(ctx, shared);
+  // Where are you training? Asked at the start of every workout (2026-12-14, Max), with the usual gym
+  // already highlighted so it's one tap. The very first time it has to be answered; after that, closing
+  // the sheet keeps the usual gym. Not asked again when carrying on a workout they've already saved sets in.
+  if (ctx.needsGym && (!ctx.gym || !gymSettled)) changeGym_(ctx, shared);
   else GymPicker.close();
 
   // Pre-fill the notes box (built fresh on the review screen) from the draft;
@@ -4690,6 +4694,7 @@ function openBoxingSessionSetup_(shared) {
 
   wrap.appendChild(elseFieldLabel_("Training at"));
   let gym = GymPicker.defaultGym(shared, coachMode);
+  let gymAsked = false; // START asks where they're training once per setup, so the pill's default is always confirmed
   const gymRow = document.createElement("div");
   gymRow.className = "workout__pills";
   /** then: carry on with what they tapped, once a gym is chosen. */
@@ -4761,7 +4766,8 @@ function openBoxingSessionSetup_(shared) {
   startBtn.className = "workout__else-primary-btn";
   startBtn.textContent = "START";
   startBtn.addEventListener("click", function start() {
-    if (!gym) {
+    if (!gym || !gymAsked) {
+      gymAsked = true; // asked every time, with the usual one highlighted
       pickGym(start);
       return;
     }
@@ -4789,7 +4795,8 @@ function openBoxingSessionSetup_(shared) {
   alreadyBtn.className = "workout__else-secondary-btn";
   alreadyBtn.textContent = "I've already done it";
   alreadyBtn.addEventListener("click", async function already() {
-    if (!gym) {
+    if (!gym || !gymAsked) {
+      gymAsked = true;
       pickGym(already);
       return;
     }

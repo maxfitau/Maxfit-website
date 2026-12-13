@@ -490,7 +490,8 @@
     wrap.appendChild(lines);
 
     wrap.appendChild(btn("workout__else-primary-btn mix__start", "START", function start() {
-      if (!state.gym) {
+      if (!state.gym || !state.gymAsked) {
+        state.gymAsked = true; // asked every time, with the usual one highlighted
         pickGym(shared, state, start);
         return;
       }
