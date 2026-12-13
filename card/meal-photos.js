@@ -29,7 +29,11 @@ const MealPhotos = (function () {
   let list = []; // this person's photos, in memory, each with an object URL
 
   function today() {
-    return window.MacroCore ? MacroCore.sydneyDate() : new Date().toISOString().slice(0, 10);
+    // MacroCore is a top-level const, so it isn't on window: test with typeof. The fallback is Sydney's date too.
+    if (typeof MacroCore !== "undefined") return MacroCore.sydneyDate();
+    const p = {};
+    new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Sydney", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date()).forEach((x) => (p[x.type] = x.value));
+    return `${p.year}-${p.month}-${p.day}`;
   }
 
   function shiftDate(ymd, n) {

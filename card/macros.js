@@ -2789,6 +2789,9 @@
   const CHAT_STARTERS = ["What's a good afternoon snack?", "How do I read a food label?", "What counts as a serve of vegetables?"];
   // The Fuel copilot (2026-12-12): Food Q&A for the people Max has given full access. It can propose new targets.
   const COPILOT_STARTERS = [
+    "Am I plateauing anywhere?",
+    "Review my last week of training",
+    "I'm sore and tired, what should I do?",
     "I'm training today, adjust my macros",
     "It's a rest day, adjust my macros",
     "Set lower calories on my rest days",
@@ -2823,7 +2826,7 @@
       // a damaged copy is ignored
     }
   }
-  const COPILOT_INTRO = "Tell me what you're after and I'll look at your targets, weight and what you've been eating. If a change makes sense I'll suggest it, and nothing changes until you tap Apply.";
+  const COPILOT_INTRO = "Tell me what you're after and I'll look at your targets, weight, your training and what you've been eating. I can spot plateaus, talk recovery and suggest changes to your macros. Nothing changes until you tap Apply.";
   const GUIDANCE_LINE = "General guidance only. See a dietitian for a personalised plan.";
 
   function chatHtml() {
@@ -2899,6 +2902,7 @@
     openSheet(
       `<h2 class="fuel-sheet__title" id="fuelSheetTitle">${scopeExempt() ? "Fuel copilot" : "Ask about healthy eating"}</h2>
        <p class="fuel-sheet__sub" data-chat-left>${esc(aiLeftText() || planText())}</p>
+       ${scopeExempt() ? `<div class="fuel-insights" data-insights hidden></div>` : ""}
        <div class="fuel-chat" data-chat>${chatHtml()}</div>
        ${scopeExempt() ? `<div class="fuel-attach" data-attach></div>` : ""}
        <form class="fuel-inline" data-chat-form autocomplete="off">
@@ -3054,6 +3058,41 @@
           form.q.value = "";
           send(q);
         });
+
+        // Training check (2026-12-14): plateaus and recovery flags, worked out on the server from their logged
+        // sets. No AI, no AI use. Each chip starts the conversation about it.
+        const insightsBox = body.querySelector("[data-insights]");
+        if (insightsBox) {
+          const paintInsights = (ins) => {
+            const chips = [];
+            (ins.plateaus || []).slice(0, 2).forEach((l) => {
+              const ask = l.trend === "down" ? `${l.name} has slipped from my best over the last ${l.stalledSessions} sessions. Help me work out why.` : `${l.name} hasn't gone up in ${l.stalledSessions} sessions. Help me break through.`;
+              chips.push([`${l.name}: ${l.trend === "down" ? "slipping" : "stuck"} for ${l.stalledSessions} sessions`, ask]);
+            });
+            if (ins.streak >= 5) chips.push([`${ins.streak} training days in a row`, `I've trained ${ins.streak} days in a row. How's my recovery looking?`]);
+            if (!chips.length) return;
+            insightsBox.innerHTML = `<p class="fuel-insights__title">${MaxSvg("trending-up", 16)} Training check</p>${chips
+              .map(([label, ask]) => `<button type="button" class="fuel-insight" data-insight-ask="${esc(ask)}">${esc(label)}<small>Tap to work on it</small></button>`)
+              .join("")}`;
+            insightsBox.hidden = false;
+          };
+          insightsBox.addEventListener("click", (e) => {
+            const b = e.target.closest("[data-insight-ask]");
+            if (b) send(b.dataset.insightAsk);
+          });
+          const cached = state.insights && state.insights.date === MacroCore.sydneyDate() && Date.now() - state.insights.at < 600000 ? state.insights : null;
+          if (cached) paintInsights(cached.data);
+          else {
+            MacroApi.call("trainingInsights", { date: MacroCore.sydneyDate() })
+              .then((r) => {
+                state.insights = { date: MacroCore.sydneyDate(), at: Date.now(), data: r.insights || {} };
+                paintInsights(state.insights.data);
+              })
+              .catch(() => {
+                // An older backend, or the sheet unreachable: Copilot works without the banner.
+              });
+          }
+        }
         box.addEventListener("click", async (e) => {
           const starter = e.target.closest("[data-starter]");
           if (starter) {

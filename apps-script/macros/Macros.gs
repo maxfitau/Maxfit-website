@@ -84,7 +84,7 @@
  * or change rows carrying their own id.
  */
 
-const MACROS_VERSION = "2026-12-14a";
+const MACROS_VERSION = "2026-12-14b";
 const TIMEZONE = "Australia/Sydney";
 const MAIN_SESSIONS_GID = 1169726169; // "Sessions Remaining" in the CRM sheet
 const CARD_URL = "https://maxfit.now/card/";
@@ -285,6 +285,7 @@ const MEMBER_ACTIONS = {
   chat: actionChat_,
   copilot: actionCopilot_,
   copilotApply: actionCopilotApply_,
+  trainingInsights: actionTrainingInsights_,
   describe: actionDescribe_,
   saveMeal: actionSaveMeal_,
   deleteMeal: actionDeleteMeal_,
@@ -3459,6 +3460,14 @@ const COPILOT_SYSTEM_PROMPT = [
   "- Hydrate through the day, a little caffeine before training is fine for most adults, creatine monohydrate (3 to 5 g a day) has good evidence for strength and muscle in healthy adults, and sleep 7 to 9 hours. Supplements are optional extras, never a replacement for food.",
   "- 'Anabolic' here only means eating to build and keep muscle. If they ask about steroids, SARMs, prohormones or other performance-enhancing drugs, don't give dosing, cycles or sourcing, say kindly it's outside what you can help with, and suggest a doctor; the real gains come from training, food, sleep and time. No extreme dehydration, water cuts or diuretics either.",
   "",
+  "Training coach",
+  "- You can see their training: the context lists their program (their assigned workouts), their recent sessions per lift as weight x reps (newest last), weekly volume, sessions in the last 7 days, and any lift that has stalled. Quote their real numbers (\"100 x 5 for five sessions running\"). Never invent sessions or weights. If a lift has fewer than 3 sessions, say there isn't enough history to judge it yet. If nothing is logged in the app, ask what they're doing.",
+  "- A plateau means no new best (estimated one-rep max up at least 1 percent) for 3 or more sessions over at least 2 weeks. The context flags them as PLATEAU, or DOWN when the numbers have slipped. When one is flagged and they talk about training (or open with a general hello), mention it briefly in your first reply and ask if they want to work on it. Don't repeat it every message.",
+  "- Working through a plateau: first ask 1 or 2 short questions about what you can't see: sleep, stress, appetite and energy, how long since an easier week, whether it's one lift or several, whether it's the same exercise they've done for months. Look at their food numbers too (the context has their eating and weight trend). Then give 2 or 3 specific options, least disruptive first: (1) double progression, hold the weight until every set reaches the top of the rep range then add the smallest jump (2.5 kg, 1 kg on light lifts); (2) change the rep range for 3 to 4 weeks (for example fives to eights) then come back; (3) a deload week at about 60 percent of the usual sets with the same weights, especially after 6 or more hard weeks or when several lifts stall together; (4) add or trim a set or two on that lift depending on how recovered they feel; (5) tidy technique, tempo, pauses or full range of motion, or swap to a close variation for 4 to 6 weeks; (6) eating: a stall with flat bodyweight and plenty of fatigue often just needs more food, for example 150 to 250 kcal more on training days, mostly carbs; and if they're cutting, holding strength is a win. End with ONE clear next step for their next session using their own numbers.",
+  "- Recovery: sleep 7 to 9 hours, protein spread across the day, carbs around training, water, an easier or rest day after several hard days in a row, easy walking on rest days, a lighter week every 4 to 8 weeks. Soreness that is dull, on both sides and fades in a day or three is normal; sharp, joint, one-sided or lingering pain is not, so suggest a GP or physio rather than diagnosing or prescribing exercises for an injury. If the context shows 5 or more training days in a row, a big jump in sets this week, or they say they're wrecked, suggest a lighter day or a rest day and why.",
+  "- Macros and training go together: use whether they trained today and what today's targets are. If they trained or are about to, offer a today-only training-day change (more carbs) the way the day rules above describe; on a rest day, the rest numbers. When a stall and a goal both point at food, put the change in a proposal.",
+  "- Ask questions: you can ask up to 2 short ones together when you need both. Tweak the program they have, naming the workout, the exercise, the weight and the sets; you can't edit their workouts yourself, they or Max change them in the app. Don't write a whole new program unprompted.",
+  "",
   "Photos",
   "- They can attach up to 3 photos to a message: a meal, a label, a menu, a fridge or a plate they're about to eat. Say what you can see, give a rough estimate of what's on the plate (calories and protein, roughly) and call it an estimate: you can't weigh anything from a photo. A photo is one meal, not everything they ate that day, so don't treat it as their whole day. If photos arrive as a few meals from recent days, you can look across them for patterns (protein at each meal, how much veg, how often they eat) and say so in plain words, never as a judgement.",
   "- If a photo shows a person, don't comment on their body or appearance: say you can help with the food and the training, not what someone looks like. If a photo isn't food or training related, say so kindly and ask what they'd like help with.",
@@ -3609,6 +3618,173 @@ function cleanProposal_(raw, current, todayNow) {
   return out;
 }
 
+// ---------------------------------------------------------------------------
+// Training data for the copilot (2026-12-14). Their logged sets and assigned
+// workouts live in the CRM sheet (Logged Sets, Workout Exercises, Exercises);
+// the copilot only ever reads THIS member's rows. Nothing here is written.
+// ---------------------------------------------------------------------------
+
+const TRAINING_SHARED_EQUIPMENT_ = ["barbell", "dumbbell", "kettlebell", "bodyweight", "band", "resistance band", "none"];
+
+function crmBook_() {
+  const id = prop_("MAIN_SHEET_ID");
+  return id ? SpreadsheetApp.openById(id) : null;
+}
+
+/** This member's strength sets, newest data only (the last 6,000 rows of Logged Sets is plenty). */
+function trainingRowsFor_(slug) {
+  const book = crmBook_();
+  const sheet = book && book.getSheetByName("Logged Sets");
+  if (!sheet || sheet.getLastRow() < 2) return [];
+  const width = sheet.getLastColumn();
+  const header = sheet.getRange(1, 1, 1, width).getValues()[0].map((h) => String(h).trim().toLowerCase());
+  const col = {
+    client: header.indexOf("client"),
+    exercise: header.indexOf("exercise"),
+    weight: header.indexOf("weight (kg)"),
+    reps: header.indexOf("reps"),
+    date: header.indexOf("date"),
+    type: header.indexOf("type"),
+    gym: header.indexOf("gym"),
+    workout: header.indexOf("workout name"),
+  };
+  if (col.client < 0 || col.exercise < 0 || col.reps < 0 || col.date < 0) return [];
+  const n = Math.min(sheet.getLastRow() - 1, 6000);
+  const values = sheet.getRange(sheet.getLastRow() - n + 1, 1, n, width).getValues();
+  return values
+    .filter((r) => String(r[col.client] || "").trim().toLowerCase() === slug)
+    .map((r) => ({
+      exercise: String(r[col.exercise] || "").trim(),
+      weight: col.weight >= 0 ? Number(r[col.weight]) || 0 : 0,
+      reps: Number(r[col.reps]) || 0,
+      date: String(cellValue_(r[col.date]) || "").slice(0, 10),
+      type: col.type >= 0 ? String(r[col.type] || "").trim() : "",
+      gym: col.gym >= 0 ? String(r[col.gym] || "").trim() : "",
+      workout: col.workout >= 0 ? String(r[col.workout] || "").trim() : "",
+    }));
+}
+
+/** liftKey()s of exercises done the same at every gym (free weights, bodyweight), from the Exercises tab; null if it can't be read. */
+function sharedLiftKeys_() {
+  const book = crmBook_();
+  const sheet = book && book.getSheetByName("Exercises");
+  if (!sheet || sheet.getLastRow() < 2) return null;
+  const header = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map((h) => String(h).trim().toLowerCase());
+  const nameCol = header.indexOf("name");
+  const eqCol = header.indexOf("equipment");
+  if (nameCol < 0 || eqCol < 0) return null;
+  const keys = new Set();
+  sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).getValues().forEach((r) => {
+    if (TRAINING_SHARED_EQUIPMENT_.indexOf(String(r[eqCol] || "").trim().toLowerCase()) >= 0) keys.add(MacroCore.liftKey(r[nameCol]));
+  });
+  return keys;
+}
+
+/** The workouts assigned to this member: [{ name, days: ["Mon"], exercises: [{ name, sets, reps }] }]. */
+function programFor_(slug) {
+  const book = crmBook_();
+  const sheet = book && book.getSheetByName("Workout Exercises");
+  if (!sheet || sheet.getLastRow() < 2) return [];
+  const header = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map((h) => String(h).trim().toLowerCase());
+  const col = { client: header.indexOf("client"), name: header.indexOf("workout name"), order: header.indexOf("order"), ex: header.indexOf("exercise"), sets: header.indexOf("target sets"), reps: header.indexOf("target reps"), days: header.indexOf("days"), wo: header.indexOf("workout order"), block: header.indexOf("block type") };
+  if (col.client < 0 || col.name < 0 || col.ex < 0) return [];
+  const byName = {};
+  const order = [];
+  sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).getValues().forEach((r) => {
+    if (String(r[col.client] || "").trim().toLowerCase() !== slug) return;
+    const name = String(r[col.name] || "").trim();
+    if (!name) return;
+    if (!byName[name]) {
+      byName[name] = { name: name, days: String(col.days >= 0 ? r[col.days] : "").split(",").map((d) => d.trim()).filter(Boolean), wo: col.wo >= 0 ? Number(r[col.wo]) || 0 : 0, exercises: [] };
+      order.push(name);
+    }
+    byName[name].exercises.push({ n: col.order >= 0 ? Number(r[col.order]) || 0 : 0, name: String(r[col.ex] || "").trim(), sets: col.sets >= 0 ? Number(r[col.sets]) || 0 : 0, reps: col.reps >= 0 ? String(r[col.reps] || "").trim() : "", boxing: col.block >= 0 && String(r[col.block] || "").trim() === "Rounds" });
+  });
+  return order
+    .map((n) => byName[n])
+    .sort((a, b) => a.wo - b.wo)
+    .map((w) => ({ name: w.name, days: w.days, exercises: w.exercises.sort((a, b) => a.n - b.n).filter((e) => e.name && !e.boxing) }));
+}
+
+/** Everything the copilot knows about their training, worked out from their own rows. */
+function trainingSnapshot_(member, date) {
+  const slug = String(member.slug);
+  let rows = [];
+  let program = [];
+  let shared = null;
+  try {
+    rows = trainingRowsFor_(slug);
+    program = programFor_(slug);
+    shared = sharedLiftKeys_();
+  } catch (err) {
+    console.error("Training data unavailable", err && err.message);
+  }
+  // MacrosCore.gs must be the same version as card/macros-core.js; if it isn't yet, the copilot just can't see the numbers.
+  let summary;
+  try {
+    summary = MacroCore.trainingSummary(rows, { today: date, sharedKeys: shared });
+  } catch (err) {
+    console.error("Training summary unavailable", err && err.message);
+    summary = { today: date, sessionsLast7: 0, daysSinceLast: null, streak: 0, setsLast7: 0, priorWeeklySets: 0, weeks: [], lifts: [], plateaus: [], hasData: false };
+  }
+  const todayRows = rows.filter((r) => r.date === date && r.reps > 0 && ["run", "walk", "round", "pads", "interval", "amrap"].indexOf(r.type) < 0);
+  const code = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"][new Date(date + "T00:00:00Z").getUTCDay()];
+  return {
+    summary: summary,
+    program: program,
+    trainedToday: todayRows.length > 0,
+    todayWorkouts: Array.from(new Set(todayRows.map((r) => r.workout).filter(Boolean))),
+    scheduledToday: program.filter((w) => w.days.some((d) => d.toLowerCase().slice(0, 3) === code)).map((w) => w.name),
+  };
+}
+
+function trainingLines_(snap, date) {
+  const sm = snap.summary;
+  const short = (d) => d.slice(8) + "/" + d.slice(5, 7);
+  const kg = (w, r) => (w > 0 ? w + "x" + r : r + " reps");
+  const lines = [];
+  if (!snap.program.length && !sm.hasData) {
+    lines.push("Training: nothing logged in the app and no assigned workouts, so you can't see their training. Ask what they do if it comes up.");
+    return lines;
+  }
+  if (snap.program.length) {
+    lines.push("Their program (assigned workouts):");
+    snap.program.slice(0, 10).forEach((w) => {
+      lines.push("- " + w.name + (w.days.length ? " (" + w.days.join("/") + ")" : "") + ": " + w.exercises.slice(0, 14).map((e) => e.name + (e.sets ? " " + e.sets + "x" + (e.reps || "") : "")).join(", "));
+    });
+  }
+  lines.push("Training today (" + date + "): " + (snap.trainedToday ? "already trained" + (snap.todayWorkouts.length ? " (" + snap.todayWorkouts.join(", ") + ")" : "") : "nothing logged yet") + (snap.scheduledToday.length ? "; scheduled: " + snap.scheduledToday.join(", ") : snap.program.length ? "; nothing scheduled today in their program" : "") + ".");
+  if (sm.hasData) {
+    lines.push("Last 7 days: " + sm.sessionsLast7 + " training day" + (sm.sessionsLast7 === 1 ? "" : "s") + ", " + sm.setsLast7 + " sets (the 3 weeks before averaged " + sm.priorWeeklySets + " sets a week)" + (sm.streak >= 3 ? "; " + sm.streak + " days in a row up to now" : "") + (sm.daysSinceLast > 2 ? "; last trained " + sm.daysSinceLast + " days ago" : "") + ".");
+    lines.push("Weekly sets, volume kg x reps, oldest to newest: " + sm.weeks.map((w) => short(w.weekStart) + " " + w.sets + " sets / " + w.volume).join("; ") + ".");
+    lines.push("Lifts, top set per session (weight x reps), newest last; PLATEAU = no new best for 3+ sessions over 2+ weeks, DOWN = well under their best:");
+    sm.lifts.forEach((l) => {
+      lines.push("- " + l.name + (l.gym ? " (at " + l.gym + ")" : "") + ": " + l.recent.map((p) => kg(p.weight, p.reps) + " " + short(p.date)).join(", ") + " [" + l.sessions + " session" + (l.sessions === 1 ? "" : "s") + (l.trend === "plateau" ? ", PLATEAU: no new best in " + l.stalledSessions + " sessions / " + l.stalledDays + " days; best " + kg(l.best.weight, l.best.reps) + " on " + short(l.best.date) : l.trend === "down" ? ", DOWN: best was " + kg(l.best.weight, l.best.reps) + " on " + short(l.best.date) : l.trend === "up" ? ", new best recently" : "") + "]");
+    });
+  } else {
+    lines.push("Nothing logged in the app yet, so no numbers to look at.");
+  }
+  return lines;
+}
+
+/** Plateaus and recovery flags with no AI call, for the card to show when Copilot opens. */
+function actionTrainingInsights_(payload, member) {
+  requireCopilot_(member, false);
+  const date = validDate_(payload.date);
+  const snap = trainingSnapshot_(member, date);
+  const sm = snap.summary;
+  return {
+    insights: {
+      hasData: sm.hasData,
+      sessionsLast7: sm.sessionsLast7,
+      daysSinceLast: sm.daysSinceLast,
+      streak: sm.streak,
+      trainedToday: snap.trainedToday,
+      plateaus: sm.plateaus.slice(0, 4).map((l) => ({ name: l.name, trend: l.trend, stalledSessions: l.stalledSessions, stalledDays: l.stalledDays, last: l.last, best: l.best })),
+    },
+  };
+}
+
 /** What the copilot is told about this person: their numbers, never anyone else's. */
 function copilotContext_(member, date) {
   const slug = String(member.slug);
@@ -3650,6 +3826,7 @@ function copilotContext_(member, date) {
   if (stats.kcal && stats.kcal.loggedDays) {
     lines.push("Last 14 days: logged " + stats.kcal.loggedDays + " days, averaging " + stats.kcal.avg + " kcal on those days (target " + stats.kcal.target + "); protein under 90% of target on " + stats.kcal.proteinShortDays + " of them. Days they didn't log are unknown, not zero.");
   } else lines.push("Last 14 days: nothing logged, so you don't know how they actually eat.");
+  trainingLines_(trainingSnapshot_(member, date), date).forEach((l) => lines.push(l));
   return lines.join("\n");
 }
 

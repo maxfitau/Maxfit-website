@@ -723,3 +723,12 @@ html[data-theme] #panelFuel .fx-tile__sub {
 .fuel-attach__pick small { display: block; padding: 4px 6px; font-size: 13px; color: var(--text-2); }
 .fuel-msg__pics { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
 .fuel-msg__pics img { width: 72px; height: 72px; object-fit: cover; border-radius: 8px; }
+
+
+/* Training check in Copilot (2026-12-14). */
+.fuel-insights { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 10px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.fuel-insights[hidden] { display: none; }
+.fuel-insights__title { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 15px; font-weight: 700; color: var(--red-text, var(--red)); }
+.fuel-insight { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 12px; font: 600 16px var(--font-body); text-align: left; color: var(--text); background: transparent; border: 1px solid var(--border-strong, var(--border)); border-radius: 10px; cursor: pointer; }
+.fuel-insight small { font-weight: 500; font-size: 13px; color: var(--text-2); }
+.fuel-insight:hover { border-color: var(--red); }

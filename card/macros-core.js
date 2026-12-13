@@ -496,6 +496,138 @@ const MacroCore = (function () {
       .join(" ");
   }
 
+  // ---------------------------------------------------------------------------
+  // Training summary (2026-12-14): what the Fuel copilot sees of someone's lifting.
+  // Pure: rows are { exercise, weight, reps, date, type, gym } for ONE person.
+  // ---------------------------------------------------------------------------
+
+  const NOT_STRENGTH_TYPES = ["run", "walk", "round", "pads", "interval", "amrap"];
+
+  /** A lift counts as stalled after this many sessions, over at least this many days, with no new best. */
+  const PLATEAU_SESSIONS = 3;
+  const PLATEAU_DAYS = 14;
+  const PLATEAU_MIN_SESSIONS = 4;
+  /** "A new best" means the estimated one-rep max is up at least this much on the best before it. */
+  const NEW_BEST_STEP = 1.01;
+
+  function gymKeyOf_(name) {
+    return String(name || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  }
+
+  /** One number to compare sessions by: estimated one-rep max (reps capped at 12), or reps for a bodyweight set. */
+  function sessionMetric_(weight, reps) {
+    return weight > 0 ? estOneRepMax(weight, Math.min(reps, 12)) : reps;
+  }
+
+  /**
+   * opts: { today: "YYYY-MM-DD", sharedKeys: Set of liftKey()s done the same everywhere (free weights, bodyweight);
+   * anything else is per gym when the sets say which gym, so a new gym doesn't look like a drop }.
+   */
+  function trainingSummary(rows, opts) {
+    opts = opts || {};
+    const today = opts.today;
+    const shared = opts.sharedKeys || null;
+    const from = addDays(today, -84);
+    const sets = (rows || [])
+      .map((r) => ({ exercise: String(r.exercise || "").trim(), weight: num_(r.weight), reps: num_(r.reps), date: String(r.date || "").slice(0, 10), type: String(r.type || "").trim(), gym: String(r.gym || "").trim() }))
+      .filter((r) => r.exercise && r.reps > 0 && isYmd_(r.date) && r.date >= from && r.date <= today && NOT_STRENGTH_TYPES.indexOf(r.type) < 0);
+
+    const days = {};
+    sets.forEach((r) => (days[r.date] = true));
+    const dates = Object.keys(days).sort();
+    const lastDate = dates.length ? dates[dates.length - 1] : "";
+    let streak = 0;
+    if (lastDate && daysBetween(lastDate, today) <= 1) {
+      for (let d = lastDate; days[d]; d = addDays(d, -1)) streak++;
+    }
+    const inWindow = (r, a, b) => r.date >= a && r.date <= b;
+    const last7From = addDays(today, -6);
+    const sessionsLast7 = dates.filter((d) => d >= last7From).length;
+    const setsLast7 = sets.filter((r) => inWindow(r, last7From, today)).length;
+    const prior = sets.filter((r) => inWindow(r, addDays(today, -27), addDays(today, -7))).length;
+    const priorAvg = Math.round((prior / 3) * 10) / 10;
+
+    const weeks = [];
+    for (let i = 5; i >= 0; i--) {
+      const start = mondayOf(addDays(today, -7 * i));
+      const end = addDays(start, 6);
+      const w = sets.filter((r) => inWindow(r, start, end));
+      weeks.push({
+        weekStart: start,
+        sessions: new Set(w.map((r) => r.date)).size,
+        sets: w.length,
+        volume: Math.round(w.reduce((sum, r) => sum + r.weight * r.reps, 0)),
+      });
+    }
+
+    const byLift = {};
+    sets.forEach((r) => {
+      const k = liftKey(r.exercise);
+      (byLift[k] = byLift[k] || []).push(r);
+    });
+    const lifts = Object.keys(byLift).map((k) => {
+      let rowsOf = byLift[k];
+      // The latest gym, for lifts that differ between gyms: compare like with like.
+      let gym = "";
+      if (shared && !shared.has(k)) {
+        const withGym = rowsOf.filter((r) => r.gym);
+        if (withGym.length) {
+          gym = withGym.reduce((a, b) => (b.date >= a.date ? b : a)).gym;
+          rowsOf = rowsOf.filter((r) => gymKeyOf_(r.gym) === gymKeyOf_(gym));
+        }
+      }
+      const perDay = {};
+      rowsOf.forEach((r) => {
+        const m = sessionMetric_(r.weight, r.reps);
+        if (!perDay[r.date] || m > perDay[r.date].metric) perDay[r.date] = { date: r.date, weight: r.weight, reps: r.reps, metric: m };
+      });
+      const series = Object.keys(perDay).sort().map((d) => perDay[d]);
+      const n = series.length;
+      let best = -1;
+      let bestIdx = 0;
+      series.forEach((p, i) => {
+        if (best < 0 || p.metric >= best * NEW_BEST_STEP) bestIdx = i;
+        if (p.metric > best) best = p.metric;
+      });
+      const peak = series.reduce((a, b) => (b.metric > a.metric ? b : a));
+      const lastP = series[n - 1];
+      const stalledSessions = n - 1 - bestIdx;
+      const stalledDays = daysBetween(series[bestIdx].date, lastP.date);
+      let trend = "steady";
+      if (n < 3) trend = "new";
+      else if (n >= PLATEAU_MIN_SESSIONS && stalledSessions >= PLATEAU_SESSIONS && stalledDays >= PLATEAU_DAYS) trend = lastP.metric < peak.metric * 0.95 ? "down" : "plateau";
+      else if (bestIdx >= n - 2) trend = "up";
+      const names = {};
+      rowsOf.forEach((r) => (names[r.exercise] = (names[r.exercise] || 0) + 1));
+      const name = Object.keys(names).sort((a, b) => names[b] - names[a])[0];
+      return {
+        name: name,
+        gym: gym,
+        sessions: n,
+        trend: trend,
+        stalledSessions: stalledSessions,
+        stalledDays: stalledDays,
+        last: { date: lastP.date, weight: lastP.weight, reps: lastP.reps },
+        best: { date: peak.date, weight: peak.weight, reps: peak.reps },
+        recent: series.slice(-6).map((p) => ({ date: p.date, weight: p.weight, reps: p.reps })),
+      };
+    });
+    lifts.sort((a, b) => b.sessions - a.sessions || (a.last.date < b.last.date ? 1 : -1));
+    const flagged = lifts.filter((l) => l.trend === "plateau" || l.trend === "down");
+    return {
+      today: today,
+      sessionsLast7: sessionsLast7,
+      daysSinceLast: lastDate ? daysBetween(lastDate, today) : null,
+      streak: streak,
+      setsLast7: setsLast7,
+      priorWeeklySets: priorAvg,
+      weeks: weeks,
+      lifts: lifts.slice(0, 14).concat(flagged.filter((l) => lifts.indexOf(l) >= 14)),
+      plateaus: flagged,
+      hasData: sets.length > 0,
+    };
+  }
+
   /** The weight step for a lift: 1 kg for light dumbbell work, 2.5 kg otherwise. */
   function liftStep(kg) {
     return Number(kg) < 20 ? 1 : 2.5;
@@ -924,6 +1056,7 @@ const MacroCore = (function () {
     goalEndDate: goalEndDate,
     estOneRepMax: estOneRepMax,
     liftKey: liftKey,
+    trainingSummary: trainingSummary,
     goalOptions: goalOptions,
     goalTitle: goalTitle,
     goalSentence: goalSentence,
