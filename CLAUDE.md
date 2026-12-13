@@ -241,7 +241,7 @@ What changes for an exempt client, everywhere `member.scope_exempt === "Y"` / `s
 - **One-time setup after pasting the new Code.gs (`2026-10-27a`):** run `setupDuoAndPricing()` once in the editor. It adds Duo Remaining, runs `setupBooking()`, switches off the 6-packs, adds the new price rows with NO pay link, and clears the pay link on the two old single rows (they charge the old $39 and $49). Nothing is shown to clients until Max pastes a new Stripe link on each row. It never touches Stripe or a balance.
 - **Stripe (done 2026-10-28, in Max's live account, no test-mode run):** seven one-off prices with the lookup keys above and a Payment Link each (quantity fixed, redirect to `/card/book.html?paid={CHECKOUT_SESSION_ID}`). Links are in the handbook under "Links clients pay through". The old $39/$49 prices' keys were renamed `old_pt_single_30_39` / `old_pt_single_45_49`. Stripe forced "Collect tax automatically" on; prices are GST-inclusive and there is no tax registration, so no amount is added (check the first real payment). Old $39/$49/$41/$52/6-pack links are NOT switched off yet. Max still pastes the links on the Prices tab.
 - **Self sign-up (`signup.html`, backend `selfSignup`):** name + email + optional phone, no password; the emailed card link is the login. Reached from the card's name screen ("New here? Create your account", added 2026-10-28) and directly. Creates a Sessions Remaining row (0 sessions), token and booking code.
-- **Public prices are hidden since 2026-12-13** (see "Restoring public prices" at the end of this file): the website lists below are only live again after following that section.
+- **Public prices are off the website since 2026-12-13** (see "Restoring public prices" at the end of this file): the website places listed below no longer hold prices until that section is followed.
 - **Changing a price later: the website must change too.** Every place a price lives: `index.html` (Pricing section, the Duo program text, the FAQ cost answer AND its JSON-LD copy, `priceRange` in the LocalBusiness JSON-LD, the online coaching text), the Prices tab in MaxFit Bookings (Price text and Pay link), the matching Stripe price and Payment Link (lookup key stays the same), `BOOKING_PRICE_DEFAULTS` in `Code.gs`, the handbook, and this file. Fuel's own plan prices ($5.99 / $9.99) are separate (Macros project).
 - **Never create or change anything in Stripe from a session.** Give Max click-by-click steps, wait for him to send the links, test mode first.
 - **Tests:** a scratchpad harness runs the real `Code.gs` against fake sheets (87 checks: duo check-in and partner punch, sign-up fields, eligibility, who sees which price row, what a payment credits, the setup function, and duo booking and cancelling end to end) and the real booking page was driven against a fake backend. Don't commit them.
@@ -620,31 +620,34 @@ The thin red bar on the card's boot screen and on every Fuel loading moment (AI 
 - **Private by design:** only the totals on screen. No food names, weight, notes or link to their Fuel; nothing is uploaded. **Share** uses the phone's share sheet with the picture (`navigator.share({files})`) when the browser allows it, **Save image** downloads it otherwise. An empty day says to log something first.
 - Cache tags: `share-day.js?v=20261213a` (new, `card/index.html` only), `macros.js?v=20261213e`, `fuel.css?v=20261213c`. Tests (scratchpad): `share_ui.py` (7), `share_variants.py` (green, hidden calories, over target, no goal). **Not tested:** the real iOS/Android share sheet.
 
-## Restoring public prices (hidden 2026-12-13, front end + Code.gs `2026-12-13a`)
+## Restoring public prices (removed from the page 2026-12-13, front end + Code.gs `2026-12-13a`)
 
-Max asked for prices to stop showing on the public website (they depend on how and where someone trains). Nothing was deleted: the pricing section is still in `index.html` with the `hidden` attribute, and every comment that says `<!-- PRICES HIDDEN 2026-12-13, see CLAUDE.md "Restoring public prices" -->` marks a spot to undo. Prices stay everywhere a person sees them as they agree to pay: Stripe checkout and its payment links, the Book page's Buy buttons and confirmation, the signed-in app, the handbook for existing clients. Stripe was not touched.
+Max asked for prices to stop showing on the public website (they depend on how and where someone trains), and then asked for them to live **only in this file**, not in the page source. So `index.html` carries **no prices at all** (not even hidden): everything needed to put them back is below. Prices stay everywhere a person sees them as they agree to pay: Stripe checkout and its payment links, the Book page's Buy buttons and confirmation, the signed-in app, the handbook for existing clients. Stripe was not touched.
 
-**What was hidden or changed (all in `index.html` unless noted):**
-1. The **Pricing section** (`#pricing`): `hidden` attribute added. In its place a short **"Find the right fit for you" block** (`#enquire`) says "Pricing depends on how and where you train. Get in touch and Max will run you through it", with **Enquire now** and **Book a duo session** buttons.
-2. The **Pricing nav link** and **Pricing footer link**: `<li hidden>`. "Boxing" and "I come to you" links were added beside them.
-3. The program card's **See pricing** button (One-on-One): `hidden`; an "Enquire now" button and the "Pricing depends..." line replace it.
-4. **Duo Sessions** program text lost "$50 per person for 30 minutes, $60 for 45 or $75 for 60" (the old paragraph is in an HTML comment right under it).
-5. **Online Coaching** program text lost "$40 a week." (in a comment under it).
-6. The **FAQ answer "How much does personal training cost..."** now says pricing depends and to get in touch (old answer in a comment under it), plus its **JSON-LD copy**.
-7. The **LocalBusiness JSON-LD** lost `"priceRange": "$30-$110"` (JSON-LD can't be hidden). The meta description and OG tags never carried a price.
-8. CSS: `styles.css` has a block at the end (`#pricing[hidden]`, `.nav__links li[hidden]`, `.footer li[hidden]`, `.program a.btn[hidden]`) that keeps the hidden things hidden. `styles.css?v=20261213a`.
+**What was removed or changed (all in `index.html`):**
+1. The whole **Pricing section** (`#pricing`) is deleted. In its place a short **"Find the right fit for you" block** (`#enquire`) says "Pricing depends on how and where you train. Get in touch and Max will run you through it", with **Enquire now** and **Book a duo session** buttons.
+2. The **Pricing nav link** and **Pricing footer link** are deleted ("Boxing" and "I come to you" links took their place).
+3. The One-on-One card's **See pricing** button is deleted; an "Enquire now" button and the "Pricing depends..." line replace it.
+4. **Duo Sessions** program text lost "$50 per person for 30 minutes, $60 for 45 or $75 for 60".
+5. **Online Coaching** program text lost "$40 a week."
+6. The **FAQ answer "How much does personal training cost..."** now says pricing depends and to get in touch, plus its **JSON-LD copy**.
+7. The **LocalBusiness JSON-LD** lost `"priceRange": "$30-$110"`. The meta description and OG tags never carried a price.
+8. `styles.css` still has the `.price-*` rules (kept so the section looks right when restored) and a small block of `[hidden]` rules from the first version of this change that does nothing now.
 
 **To put prices back (do in this order):**
-1. `index.html`: delete the `hidden` attribute from `<section ... id="pricing" hidden>`; delete `hidden` from the two `<li hidden><a href="#pricing">Pricing</a></li>` (nav and footer); delete `hidden` from `<a href="#pricing" class="btn btn--outline btn--sm" hidden>See pricing</a>`.
-2. Delete the whole `#enquire` section (its comment says so) and the "Pricing depends on how and where you train..." paragraph and "Enquire now" button on the One-on-One card (or keep them if you like the wording).
-3. **Duo program text:** replace its paragraph with the old one in the comment below it:
+1. **Pricing section:** paste the HTML in the block at the bottom of this section into `index.html` just before the `<!-- Reviews:` comment (where the `#enquire` section is now), and delete the `#enquire` section (or keep it if you like it). It already has its own copy of the "plain prices only" comment.
+2. **Nav and footer:** add `<li><a href="#pricing">Pricing</a></li>` back before `<li><a href="#faq">FAQ</a></li>` in the header nav and in the footer SITE list.
+3. **See pricing button:** on the One-on-One card, add `<a href="#pricing" class="btn btn--outline btn--sm">See pricing</a>` back in place of the "Enquire now" button and the "Pricing depends..." line.
+4. **Duo program text:** replace its paragraph with:
    `Train with a friend, partner or family member. One coach, two people, one session built around both of you at a park or gym near you. $50 per person for 30 minutes, $60 for 45 or $75 for 60, and one of you books and pays for the session.`
-   **Online Coaching:** put ` $40 a week.` back on the end of its text (after "adjust as you progress.").
-4. **FAQ #1:** replace the answer paragraph with:
+   (Keep the "or at your place" if you like; the price sentence is what comes back.) **Online Coaching:** put ` $40 a week.` back on the end of its text (after "adjust as you progress.").
+5. **FAQ #1:** replace the answer paragraph with:
    `<p class="program__desc">One-on-one sessions are $70 for 30 minutes, $90 for 45 and $110 for 60. Duo sessions (two people, one coach) are $50, $60 or $75 per person. Group classes are $30 a class and online coaching is $40 a week. Your first session is free, there are no lock-in contracts and no hidden fees. Full pricing is in the Pricing section above.</p>`
    and in the FAQ JSON-LD (`"name": "How much does personal training cost in Inner West Sydney?"`) replace its `"text"` with:
    `"text": "One-on-one sessions are $70 for 30 minutes, $90 for 45 and $110 for 60. Duo sessions (two people, one coach) are $50, $60 or $75 per person. Group classes are $30 a class and online coaching is $40 a week. Your first session is free, there are no lock-in contracts and no hidden fees."`
-5. **LocalBusiness JSON-LD:** add `"priceRange": "$30-$110",` back (after `"areaServed": [...]`, keeping the commas valid). The exact old block, for reference, is:
+6. **LocalBusiness JSON-LD:** add `"priceRange": "$30-$110",` back (after `"areaServed": [...]`, keeping the commas valid). The exact old block, for reference, is in the next block. Keep the new `description`, `areaServed` additions and `makesOffer`; the only price thing in the old block is `priceRange`. If a price should ride on an offer, give each `makesOffer` item a `priceSpecification` only once the prices are final.
+7. Check the prices still match the booking Prices tab, Stripe, `BOOKING_PRICE_DEFAULTS` in `Code.gs` and the handbook (see "Changing a price later" under Pricing above). Bump `styles.css?v=`.
+
 ```json
 {
   "@context": "https://schema.org",
@@ -669,11 +672,76 @@ Max asked for prices to stop showing on the public website (they depend on how a
   "priceRange": "$30-$110"
 }
 ```
-   (Keep the new `description`, `areaServed` additions and `makesOffer`; the only price thing in the old block is `priceRange`. If a price should ride on an offer, give each `makesOffer` item a `priceSpecification` only once the prices are final.)
-6. The old meta description (no price in it) was: `MaxFit · Inner West Sydney personal training. WeFlex accredited, inclusive coaching for every ability. One-on-one coaching using science-based principles tailored to your exact goals, to achieve maximal results with minimum fuss. Ignite your fitness journey today.`
-7. Check the prices on the page still match the booking Prices tab, Stripe, `BOOKING_PRICE_DEFAULTS` in `Code.gs` and the handbook (see "Changing a price later" under Pricing above). Bump `styles.css?v=`.
 
-**Not hidden on purpose:** "Your first session is free" (an offer, not a price), the Book page and signed-in app prices, Stripe, the handbook. The `#pricing` section's text is still in the page source (`hidden`, so nobody sees it and it isn't rendered); delete it from the source instead if Max would rather it wasn't crawlable at all.
+The old meta description (no price in it) was: `MaxFit · Inner West Sydney personal training. WeFlex accredited, inclusive coaching for every ability. One-on-one coaching using science-based principles tailored to your exact goals, to achieve maximal results with minimum fuss. Ignite your fitness journey today.`
+
+**The Pricing section as it was** (paste back as step 1):
+```html
+<!-- Pricing: plain prices only. No usual/was prices, no sale, no packs, no activation fee
+     (Max, 27 Oct 2026; showing a "was" price that was never charged isn't allowed under
+     Australian Consumer Law). When a price changes, change it here, in the FAQ answer and
+     its JSON-LD copy, the priceRange in the LocalBusiness JSON-LD, the Duo program text, AND
+     the booking Prices tab / Stripe (see CLAUDE.md, "Changing a price"). -->
+<section class="section section--tight" id="pricing">
+<div class="container">
+<div class="section-head reveal">
+<span class="eyebrow">Pricing</span>
+<h2>Simple, transparent pricing</h2>
+</div>
+
+<ul class="price-promise reveal">
+<li><strong>Your first session is free</strong></li>
+<li><strong>No lock-in contracts</strong></li>
+<li><strong>No hidden fees</strong></li>
+</ul>
+
+<div class="price-grid">
+<article class="price-card reveal">
+<span class="price-card__tag">One person, one coach</span>
+<h3 class="price-card__title">One-on-one</h3>
+<ul class="price-card__rows">
+<li><span>30 minutes</span><strong>$70</strong></li>
+<li><span>45 minutes</span><strong>$90</strong></li>
+<li><span>60 minutes</span><strong>$110</strong></li>
+</ul>
+<p class="price-card__note">A session built around you, your goals and your pace.</p>
+</article>
+
+<article class="price-card reveal">
+<span class="price-card__tag">Train with a friend</span>
+<h3 class="price-card__title">Duo sessions</h3>
+<ul class="price-card__rows">
+<li><span>30 minutes</span><strong>$50<small> each</small></strong></li>
+<li><span>45 minutes</span><strong>$60<small> each</small></strong></li>
+<li><span>60 minutes</span><strong>$75<small> each</small></strong></li>
+</ul>
+<p class="price-card__note">Two people, one coach. The price is per person ($100, $120 or $150 for the session).</p>
+</article>
+
+<article class="price-card reveal">
+<span class="price-card__tag">In the park</span>
+<h3 class="price-card__title">Group classes</h3>
+<p class="price-card__big">$30<small> per class</small></p>
+<p class="price-card__note">Small, friendly classes at local parks, run by me.</p>
+</article>
+
+<article class="price-card reveal">
+<span class="price-card__tag">Anywhere</span>
+<h3 class="price-card__title">Online coaching</h3>
+<p class="price-card__big">$40<small> per week</small></p>
+<p class="price-card__note">A custom weekly program with regular check-ins, wherever you train.</p>
+</article>
+</div>
+
+<div class="price-foot reveal">
+<a href="join.html" class="btn btn--primary">Book your free session</a>
+<a href="join.html?interest=duo" class="btn btn--outline">Book a duo session</a>
+</div>
+</div>
+</section>
+```
+
+**Left in place on purpose:** "Your first session is free" (an offer, not a price), the Book page and signed-in app prices, Stripe, the handbook.
 
 ## Boxing and "I come to you" on the website (built 2026-12-13)
 
