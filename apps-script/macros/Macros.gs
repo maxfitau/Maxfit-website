@@ -4863,68 +4863,68 @@ const REMINDER_DEFAULTS_ = {
 // --- P-256 and ECDSA (BigInt) ---
 
 const P256_ = {
-  p: 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffffn,
-  n: 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n,
-  gx: 0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296n,
-  gy: 0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5n,
+  p: BigInt("0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff"),
+  n: BigInt("0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551"),
+  gx: BigInt("0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296"),
+  gy: BigInt("0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5"),
 };
 
 function modPow_(base, exp, mod) {
-  let result = 1n;
+  let result = BigInt(1);
   let b = ((base % mod) + mod) % mod;
   let e = exp;
-  while (e > 0n) {
-    if (e & 1n) result = (result * b) % mod;
+  while (e > BigInt(0)) {
+    if (e & BigInt(1)) result = (result * b) % mod;
     b = (b * b) % mod;
-    e >>= 1n;
+    e >>= BigInt(1);
   }
   return result;
 }
 
 /** Inverse modulo a prime (p and n both are). */
 function modInv_(a, mod) {
-  return modPow_(a, mod - 2n, mod);
+  return modPow_(a, mod - BigInt(2), mod);
 }
 
 // Points are Jacobian [X, Y, Z]; Z = 0 is the point at infinity. The curve has a = -3.
 function ecDouble_(P) {
   const p = P256_.p;
   const X = P[0], Y = P[1], Z = P[2];
-  if (Z === 0n || Y === 0n) return [0n, 1n, 0n];
+  if (Z === BigInt(0) || Y === BigInt(0)) return [BigInt(0), BigInt(1), BigInt(0)];
   const delta = (Z * Z) % p;
   const gamma = (Y * Y) % p;
   const beta = (X * gamma) % p;
-  const alpha = (((3n * (((X - delta) % p) + p)) % p) * ((X + delta) % p)) % p;
-  const X3 = ((((alpha * alpha - 8n * beta) % p) + p) % p);
+  const alpha = (((BigInt(3) * (((X - delta) % p) + p)) % p) * ((X + delta) % p)) % p;
+  const X3 = ((((alpha * alpha - BigInt(8) * beta) % p) + p) % p);
   const Z3 = (((((Y + Z) * (Y + Z) - gamma - delta) % p) + p) % p);
-  const Y3 = ((((alpha * ((((4n * beta - X3) % p) + p) % p) - 8n * gamma * gamma) % p) + p) % p);
+  const Y3 = ((((alpha * ((((BigInt(4) * beta - X3) % p) + p) % p) - BigInt(8) * gamma * gamma) % p) + p) % p);
   return [X3, Y3, Z3];
 }
 
 function ecAdd_(P, Q) {
   const p = P256_.p;
-  if (P[2] === 0n) return Q;
-  if (Q[2] === 0n) return P;
+  if (P[2] === BigInt(0)) return Q;
+  if (Q[2] === BigInt(0)) return P;
   const Z1Z1 = (P[2] * P[2]) % p;
   const Z2Z2 = (Q[2] * Q[2]) % p;
   const U1 = (P[0] * Z2Z2) % p;
   const U2 = (Q[0] * Z1Z1) % p;
   const S1 = (((P[1] * Q[2]) % p) * Z2Z2) % p;
   const S2 = (((Q[1] * P[2]) % p) * Z1Z1) % p;
-  if (U1 === U2) return S1 === S2 ? ecDouble_(P) : [0n, 1n, 0n];
+  if (U1 === U2) return S1 === S2 ? ecDouble_(P) : [BigInt(0), BigInt(1), BigInt(0)];
   const H = (((U2 - U1) % p) + p) % p;
-  const I = (4n * H * H) % p;
+  const I = (BigInt(4) * H * H) % p;
   const J = (H * I) % p;
-  const r = (2n * ((((S2 - S1) % p) + p) % p)) % p;
+  const r = (BigInt(2) * ((((S2 - S1) % p) + p) % p)) % p;
   const V = (U1 * I) % p;
-  const X3 = ((((r * r - J - 2n * V) % p) + p) % p);
-  const Y3 = ((((r * ((((V - X3) % p) + p) % p) - 2n * S1 * J) % p) + p) % p);
+  const X3 = ((((r * r - J - BigInt(2) * V) % p) + p) % p);
+  const Y3 = ((((r * ((((V - X3) % p) + p) % p) - BigInt(2) * S1 * J) % p) + p) % p);
   const Z3 = (((((P[2] + Q[2]) * (P[2] + Q[2]) - Z1Z1 - Z2Z2) % p) + p) % p * H) % p;
   return [X3, Y3, Z3];
 }
 
 function ecMul_(k, P) {
-  let R = [0n, 1n, 0n];
+  let R = [BigInt(0), BigInt(1), BigInt(0)];
   const bits = k.toString(2);
   for (let i = 0; i < bits.length; i++) {
     R = ecDouble_(R);
@@ -4944,15 +4944,15 @@ function bigToBytes_(x, len) {
   const out = [];
   let v = x;
   for (let i = 0; i < len; i++) {
-    out.unshift(Number(v & 255n));
-    v >>= 8n;
+    out.unshift(Number(v & BigInt(255)));
+    v >>= BigInt(8);
   }
   return out;
 }
 
 function bytesToBig_(bytes) {
-  let v = 0n;
-  for (let i = 0; i < bytes.length; i++) v = (v << 8n) | BigInt(bytes[i] & 255);
+  let v = BigInt(0);
+  for (let i = 0; i < bytes.length; i++) v = (v << BigInt(8)) | BigInt(bytes[i] & 255);
   return v;
 }
 
@@ -5001,15 +5001,15 @@ function fromB64url_(s) {
 /** ECDSA P-256 signature of an already-hashed message: 64 bytes, r then s (the form a JWT wants). */
 function ecdsaSign_(d, hash) {
   const n = P256_.n;
-  const G = [P256_.gx, P256_.gy, 1n];
+  const G = [P256_.gx, P256_.gy, BigInt(1)];
   const z = bytesToBig_(hash);
   for (let i = 0; i < 10; i++) {
     // A nonce nobody can guess: hashed from the private key, the message and fresh randomness.
-    const k = (bytesToBig_(sha256_(bigToBytes_(d, 32).concat(hash, strBytes_(Utilities.getUuid() + i)))) % (n - 1n)) + 1n;
+    const k = (bytesToBig_(sha256_(bigToBytes_(d, 32).concat(hash, strBytes_(Utilities.getUuid() + i)))) % (n - BigInt(1))) + BigInt(1);
     const r = ecAffine_(ecMul_(k, G)).x % n;
-    if (r === 0n) continue;
+    if (r === BigInt(0)) continue;
     const s = (modInv_(k, n) * ((z + r * d) % n)) % n;
-    if (s === 0n) continue;
+    if (s === BigInt(0)) continue;
     return bigToBytes_(r, 32).concat(bigToBytes_(s, 32));
   }
   throw new Error("Couldn't sign.");
@@ -5025,16 +5025,23 @@ function vapidKeys_() {
     priv = props.getProperty("VAPID_PRIVATE");
     pub = props.getProperty("VAPID_PUBLIC");
     if (priv && pub) return { priv: priv, pub: pub };
-    let d = 0n;
-    for (let i = 0; i < 5 && d === 0n; i++) d = bytesToBig_(sha256_(Utilities.getUuid() + Utilities.getUuid() + Utilities.getUuid() + Date.now())) % P256_.n;
-    if (d === 0n) throw new Error("Couldn't make the notification key.");
-    const Q = ecAffine_(ecMul_(d, [P256_.gx, P256_.gy, 1n]));
+    let d = BigInt(0);
+    for (let i = 0; i < 5 && d === BigInt(0); i++) d = bytesToBig_(sha256_(Utilities.getUuid() + Utilities.getUuid() + Utilities.getUuid() + Date.now())) % P256_.n;
+    if (d === BigInt(0)) throw new Error("Couldn't make the notification key.");
+    const Q = ecAffine_(ecMul_(d, [P256_.gx, P256_.gy, BigInt(1)]));
     priv = b64url_(bigToBytes_(d, 32));
     pub = b64url_([4].concat(bigToBytes_(Q.x, 32), bigToBytes_(Q.y, 32)));
     props.setProperty("VAPID_PRIVATE", priv);
     props.setProperty("VAPID_PUBLIC", pub);
     return { priv: priv, pub: pub };
   });
+}
+
+/** Run from the editor to check push signing works here (and make the key pair now): returns the public key, or an error. */
+function checkPushKeys() {
+  const keys = vapidKeys_();
+  const header = vapidHeader_("https://fcm.googleapis.com/fcm/send/check");
+  return "Push signing works. Public key: " + keys.pub + " (" + header.length + " character Authorization header)";
 }
 
 /** The Authorization header for one push service (its origin is the JWT audience); the token is good for 12 hours and kept for 6. */
