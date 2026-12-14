@@ -5390,6 +5390,37 @@ function sendDueReminders_() {
   return { members: touched, sent: sent };
 }
 
+/** Run from the editor: what the reminder system sees right now (read-only, sends nothing). Shows who is due this minute and why not. */
+function reminderDiagnose() {
+  const today = todaySydney_();
+  const weekday = MacroCore.weekdayName(today).slice(0, 3).toLowerCase();
+  const nowMin = sydneyMinutes_();
+  const devices = readRows_("pushDevices");
+  const out = { today: today, weekday: weekday, nowMin: nowMin, triggers: ScriptApp.getProjectTriggers().map((t) => t.getHandlerFunction()), members: [] };
+  readRows_("reminders").forEach((row) => {
+    const slug = String(row.slug);
+    const prefs = prefsFromRow_(row);
+    const mine = devicesFor_(slug, devices);
+    const keys = sentFromRow_(row, today);
+    const rules = {};
+    REMINDER_KINDS_.forEach((k) => {
+      const r = prefs.rules[k];
+      if (r.on) rules[k] = { time: r.time || r.from + "-" + r.to, days: r.days.join(","), skip: r.skip };
+    });
+    out.members.push({
+      slug: slug,
+      on: prefs.on,
+      pause_until: prefs.pause_until,
+      rules: rules,
+      sentToday: keys,
+      dueNow: dueReminders_(prefs, weekday, nowMin, keys).map((d) => d.key),
+      devices: mine.map((d) => ({ last_ok: d.last_ok, fails: d.fails, pending: pendingList_(d).length, host: (String(d.endpoint).match(/^https:\/\/([^\/]+)/) || [])[1] })),
+    });
+  });
+  console.log(JSON.stringify(out, null, 1));
+  return JSON.stringify(out);
+}
+
 /** The 5-minute trigger's function (also safe to run by hand from the editor). */
 function sendDueReminders() {
   return JSON.stringify(sendDueReminders_());
