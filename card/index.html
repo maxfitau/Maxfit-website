@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <!-- Website demo: only on ?demo=1 or inside the demo frame (see demo/demo-mode.js). -->
-<script>try{if(/[?&]demo=1(&|#|$)/.test(location.search)||window.name.indexOf("maxfitdemo:")===0)document.write('<script src="/demo/demo-mode.js?v=20261103a"><\/script>')}catch(e){}</script>
+<script>try{if(/[?&]demo=1(&|#|$)/.test(location.search)||window.name.indexOf("maxfitdemo:")===0)document.write('<script src="/demo/demo-mode.js?v=20261216a"><\/script>')}catch(e){}</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no" />
 <title>MaxFit — Membership Card</title>
 
@@ -17,7 +17,22 @@
   (function () {
     var ua = navigator.userAgent;
     var ios = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1 && !/Android/.test(ua));
-    if (ios) return;
+    if (ios) {
+      // 2026-12-16: iPhone only allows push notifications from a Home Screen app that has a manifest. Add one, but only when
+      // the page was opened from a personal link: app.js (personalizeManifest) then rewrites it so its start_url is THIS exact
+      // link, the thing iOS used to save by itself. Set IOS_MANIFEST to false to go back to no manifest on iPhone.
+      var IOS_MANIFEST = true;
+      try {
+        var q = new URLSearchParams(location.search);
+        if (IOS_MANIFEST && q.get("id") && q.get("k")) {
+          var ml = document.createElement("link");
+          ml.rel = "manifest";
+          ml.href = "manifest.json";
+          document.head.appendChild(ml);
+        }
+      } catch (e) {}
+      return;
+    }
     var link = document.createElement("link");
     link.rel = "manifest";
     link.href = "manifest.json";
@@ -48,7 +63,7 @@
 <link rel="stylesheet" href="tour.css?v=20261210c" />
 <link rel="stylesheet" href="ds.css?v=20261213a" />
 <link rel="stylesheet" href="home.css?v=20261211c" />
-<link rel="stylesheet" href="fuel.css?v=20261215c" />
+<link rel="stylesheet" href="fuel.css?v=20261216b" />
 </head>
 <body>
 
@@ -263,6 +278,7 @@
 <script src="share-day.js?v=20261213a" defer></script>
 <script src="meal-photos.js?v=20261214a" defer></script>
 <script src="fuel-intro.js?v=20261215c" defer></script>
-<script src="macros.js?v=20261215b" defer></script>
+<script src="reminders.js?v=20261216a" defer></script>
+<script src="macros.js?v=20261216a" defer></script>
 </body>
 </html>

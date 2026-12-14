@@ -84,7 +84,7 @@
  * or change rows carrying their own id.
  */
 
-const MACROS_VERSION = "2026-12-15a";
+const MACROS_VERSION = "2026-12-16a";
 const TIMEZONE = "Australia/Sydney";
 const MAIN_SESSIONS_GID = 1169726169; // "Sessions Remaining" in the CRM sheet
 const CARD_URL = "https://maxfit.now/card/";
@@ -226,6 +226,18 @@ const TABS = {
     headers: ["id", "slug", "name", "items", "created_at"],
     text: ["id", "slug", "items"],
   },
+  // Reminders (2026-12-16): one row per person, their choices as JSON, and what has already gone today.
+  reminders: {
+    name: "Reminders",
+    headers: ["slug", "prefs", "sent", "updated_at"],
+    text: ["slug"],
+  },
+  // Phones signed up for push notifications. pending = notices waiting for the phone to ask for them (JSON list).
+  pushDevices: {
+    name: "Push Devices",
+    headers: ["id", "slug", "endpoint", "ua", "created_at", "last_ok", "fails", "pending"],
+    text: ["id", "slug", "endpoint"],
+  },
   foods: {
     name: "Foods",
     headers: ["name", "category", "serve_g", "serve_label", "kcal_100g", "protein_100g", "carbs_100g", "fat_100g"],
@@ -310,6 +322,11 @@ const MEMBER_ACTIONS = {
   analyseBodyScan: actionAnalyseBodyScan_,
   saveBodyScan: actionSaveBodyScan_,
   deleteBodyScan: actionDeleteBodyScan_,
+  remindersGet: actionRemindersGet_,
+  remindersSave: actionRemindersSave_,
+  pushSubscribe: actionPushSubscribe_,
+  pushUnsubscribe: actionPushUnsubscribe_,
+  pushTest: actionPushTest_,
 };
 
 const COACH_ACTIONS = {
@@ -336,6 +353,7 @@ const PUBLIC_ACTIONS = {
   stripeReturn: actionStripeReturn_,
   goal: actionGoal_,
   saveGoal: actionSaveGoal_,
+  pushPeek: actionPushPeek_,
 };
 
 function doPost(e) {
@@ -4808,4 +4826,586 @@ function arrangeSheetTabs() {
     }));
   Logger.log("Macros: " + order.join(", ") + (old ? "\nDeleted the old Scan Credits tab." : ""));
   return order;
+}
+
+
+// ---------------------------------------------------------------------------
+// Reminders and push notifications (2026-12-16, Max).
+//
+// Each person chooses their own reminders (what, when, which days, how often)
+// in Fuel settings; the choice is one JSON cell in the Reminders tab. A trigger
+// every 5 minutes (it installs itself the first time someone saves reminders,
+// or run installReminderTrigger() by hand) sends what's due.
+//
+// Delivery is Web Push without a payload: Apps Script can't do the AES-GCM
+// that an encrypted payload needs, so each push is an empty "wake up" signed with
+// VAPID, and the phone's service worker (card/sw.js) then asks pushPeek what to
+// show. The VAPID signature is ES256 (ECDSA on P-256), done here with BigInt
+// because Apps Script has no ECDSA. The VAPID key pair makes itself the first
+// time it's needed and lives in the VAPID_PRIVATE / VAPID_PUBLIC Script Properties.
+// ---------------------------------------------------------------------------
+
+const REMINDER_KINDS_ = ["breakfast", "lunch", "dinner", "snack", "weighin", "water", "train", "wrap"];
+const REMINDER_WINDOW_MIN_ = 20; // a reminder still goes if the trigger is up to 20 minutes late, never after that
+const MAX_DEVICES_ = 5;
+const PUSH_HOSTS_ = /^https:\/\/(fcm\.googleapis\.com|android\.googleapis\.com|web\.push\.apple\.com|[a-z0-9.-]+\.push\.apple\.com|[a-z0-9.-]+\.push\.services\.mozilla\.com|[a-z0-9.-]+\.notify\.windows\.com)\//;
+const REMINDER_DEFAULTS_ = {
+  breakfast: { time: "07:30" },
+  lunch: { time: "12:30" },
+  dinner: { time: "18:30" },
+  snack: { time: "15:30" },
+  weighin: { time: "07:00" },
+  water: { every: 2, from: "08:00", to: "18:00" },
+  train: { time: "16:00" },
+  wrap: { time: "20:30" },
+};
+
+// --- P-256 and ECDSA (BigInt) ---
+
+const P256_ = {
+  p: 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffffn,
+  n: 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n,
+  gx: 0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296n,
+  gy: 0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5n,
+};
+
+function modPow_(base, exp, mod) {
+  let result = 1n;
+  let b = ((base % mod) + mod) % mod;
+  let e = exp;
+  while (e > 0n) {
+    if (e & 1n) result = (result * b) % mod;
+    b = (b * b) % mod;
+    e >>= 1n;
+  }
+  return result;
+}
+
+/** Inverse modulo a prime (p and n both are). */
+function modInv_(a, mod) {
+  return modPow_(a, mod - 2n, mod);
+}
+
+// Points are Jacobian [X, Y, Z]; Z = 0 is the point at infinity. The curve has a = -3.
+function ecDouble_(P) {
+  const p = P256_.p;
+  const X = P[0], Y = P[1], Z = P[2];
+  if (Z === 0n || Y === 0n) return [0n, 1n, 0n];
+  const delta = (Z * Z) % p;
+  const gamma = (Y * Y) % p;
+  const beta = (X * gamma) % p;
+  const alpha = (((3n * (((X - delta) % p) + p)) % p) * ((X + delta) % p)) % p;
+  const X3 = ((((alpha * alpha - 8n * beta) % p) + p) % p);
+  const Z3 = (((((Y + Z) * (Y + Z) - gamma - delta) % p) + p) % p);
+  const Y3 = ((((alpha * ((((4n * beta - X3) % p) + p) % p) - 8n * gamma * gamma) % p) + p) % p);
+  return [X3, Y3, Z3];
+}
+
+function ecAdd_(P, Q) {
+  const p = P256_.p;
+  if (P[2] === 0n) return Q;
+  if (Q[2] === 0n) return P;
+  const Z1Z1 = (P[2] * P[2]) % p;
+  const Z2Z2 = (Q[2] * Q[2]) % p;
+  const U1 = (P[0] * Z2Z2) % p;
+  const U2 = (Q[0] * Z1Z1) % p;
+  const S1 = (((P[1] * Q[2]) % p) * Z2Z2) % p;
+  const S2 = (((Q[1] * P[2]) % p) * Z1Z1) % p;
+  if (U1 === U2) return S1 === S2 ? ecDouble_(P) : [0n, 1n, 0n];
+  const H = (((U2 - U1) % p) + p) % p;
+  const I = (4n * H * H) % p;
+  const J = (H * I) % p;
+  const r = (2n * ((((S2 - S1) % p) + p) % p)) % p;
+  const V = (U1 * I) % p;
+  const X3 = ((((r * r - J - 2n * V) % p) + p) % p);
+  const Y3 = ((((r * ((((V - X3) % p) + p) % p) - 2n * S1 * J) % p) + p) % p);
+  const Z3 = (((((P[2] + Q[2]) * (P[2] + Q[2]) - Z1Z1 - Z2Z2) % p) + p) % p * H) % p;
+  return [X3, Y3, Z3];
+}
+
+function ecMul_(k, P) {
+  let R = [0n, 1n, 0n];
+  const bits = k.toString(2);
+  for (let i = 0; i < bits.length; i++) {
+    R = ecDouble_(R);
+    if (bits.charAt(i) === "1") R = ecAdd_(R, P);
+  }
+  return R;
+}
+
+function ecAffine_(P) {
+  const p = P256_.p;
+  const zi = modInv_(P[2], p);
+  const zi2 = (zi * zi) % p;
+  return { x: (P[0] * zi2) % p, y: (((P[1] * zi2) % p) * zi) % p };
+}
+
+function bigToBytes_(x, len) {
+  const out = [];
+  let v = x;
+  for (let i = 0; i < len; i++) {
+    out.unshift(Number(v & 255n));
+    v >>= 8n;
+  }
+  return out;
+}
+
+function bytesToBig_(bytes) {
+  let v = 0n;
+  for (let i = 0; i < bytes.length; i++) v = (v << 8n) | BigInt(bytes[i] & 255);
+  return v;
+}
+
+function strBytes_(s) {
+  const out = [];
+  for (let i = 0; i < s.length; i++) out.push(s.charCodeAt(i) & 255); // only ever ASCII here
+  return out;
+}
+
+/** SHA-256 of an ASCII string or a byte array, as unsigned bytes. */
+function sha256_(input) {
+  const signed = (typeof input === "string" ? strBytes_(input) : input).map((b) => (b > 127 ? b - 256 : b));
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, signed).map((b) => b & 255);
+}
+
+const B64URL_ = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+function b64url_(bytes) {
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 3) {
+    const a = bytes[i], b = i + 1 < bytes.length ? bytes[i + 1] : 0, c = i + 2 < bytes.length ? bytes[i + 2] : 0;
+    out += B64URL_.charAt(a >> 2) + B64URL_.charAt(((a & 3) << 4) | (b >> 4));
+    if (i + 1 < bytes.length) out += B64URL_.charAt(((b & 15) << 2) | (c >> 6));
+    if (i + 2 < bytes.length) out += B64URL_.charAt(c & 63);
+  }
+  return out;
+}
+
+function fromB64url_(s) {
+  const out = [];
+  let acc = 0, bits = 0;
+  for (let i = 0; i < s.length; i++) {
+    const v = B64URL_.indexOf(s.charAt(i));
+    if (v < 0) continue;
+    acc = (acc << 6) | v;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      out.push((acc >> bits) & 255);
+      acc &= (1 << bits) - 1;
+    }
+  }
+  return out;
+}
+
+/** ECDSA P-256 signature of an already-hashed message: 64 bytes, r then s (the form a JWT wants). */
+function ecdsaSign_(d, hash) {
+  const n = P256_.n;
+  const G = [P256_.gx, P256_.gy, 1n];
+  const z = bytesToBig_(hash);
+  for (let i = 0; i < 10; i++) {
+    // A nonce nobody can guess: hashed from the private key, the message and fresh randomness.
+    const k = (bytesToBig_(sha256_(bigToBytes_(d, 32).concat(hash, strBytes_(Utilities.getUuid() + i)))) % (n - 1n)) + 1n;
+    const r = ecAffine_(ecMul_(k, G)).x % n;
+    if (r === 0n) continue;
+    const s = (modInv_(k, n) * ((z + r * d) % n)) % n;
+    if (s === 0n) continue;
+    return bigToBytes_(r, 32).concat(bigToBytes_(s, 32));
+  }
+  throw new Error("Couldn't sign.");
+}
+
+/** The VAPID key pair: { priv, pub } as base64url (32 bytes, and the 65-byte uncompressed public point). Made once, kept in Script Properties. */
+function vapidKeys_() {
+  const props = PropertiesService.getScriptProperties();
+  let priv = props.getProperty("VAPID_PRIVATE");
+  let pub = props.getProperty("VAPID_PUBLIC");
+  if (priv && pub) return { priv: priv, pub: pub };
+  return withLock_(() => {
+    priv = props.getProperty("VAPID_PRIVATE");
+    pub = props.getProperty("VAPID_PUBLIC");
+    if (priv && pub) return { priv: priv, pub: pub };
+    let d = 0n;
+    for (let i = 0; i < 5 && d === 0n; i++) d = bytesToBig_(sha256_(Utilities.getUuid() + Utilities.getUuid() + Utilities.getUuid() + Date.now())) % P256_.n;
+    if (d === 0n) throw new Error("Couldn't make the notification key.");
+    const Q = ecAffine_(ecMul_(d, [P256_.gx, P256_.gy, 1n]));
+    priv = b64url_(bigToBytes_(d, 32));
+    pub = b64url_([4].concat(bigToBytes_(Q.x, 32), bigToBytes_(Q.y, 32)));
+    props.setProperty("VAPID_PRIVATE", priv);
+    props.setProperty("VAPID_PUBLIC", pub);
+    return { priv: priv, pub: pub };
+  });
+}
+
+/** The Authorization header for one push service (its origin is the JWT audience); the token is good for 12 hours and kept for 6. */
+function vapidHeader_(endpoint) {
+  const keys = vapidKeys_();
+  const aud = (/^(https:\/\/[^\/]+)/.exec(endpoint) || [])[1];
+  if (!aud) throw new Error("Bad push address.");
+  const cache = CacheService.getScriptCache();
+  let jwt = cache.get("vapid_" + aud);
+  if (!jwt) {
+    const head = b64url_(strBytes_(JSON.stringify({ typ: "JWT", alg: "ES256" })));
+    const claims = b64url_(strBytes_(JSON.stringify({ aud: aud, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: "https://maxfit.now" })));
+    const signature = ecdsaSign_(bytesToBig_(fromB64url_(keys.priv)), sha256_(head + "." + claims));
+    jwt = head + "." + claims + "." + b64url_(signature);
+    cache.put("vapid_" + aud, jwt, 21600);
+  }
+  return "vapid t=" + jwt + ", k=" + keys.pub;
+}
+
+// --- Devices (one row per phone that said yes) ---
+
+function devicesFor_(slug, rows) {
+  return (rows || readRows_("pushDevices")).filter((d) => String(d.slug) === slug);
+}
+
+function deleteDeviceRows_(rowNumbers) {
+  const sheet = tab_("pushDevices");
+  rowNumbers.slice().sort((a, b) => b - a).forEach((r) => sheet.deleteRow(r));
+}
+
+function pendingList_(device) {
+  try {
+    const list = JSON.parse(device.pending || "[]");
+    return Array.isArray(list) ? list : [];
+  } catch (err) {
+    return [];
+  }
+}
+
+/** One empty, signed push to one phone. { ok, gone, status } — gone means that phone has unsubscribed. */
+function sendPush_(device) {
+  try {
+    const res = UrlFetchApp.fetch(String(device.endpoint), {
+      method: "post",
+      headers: { Authorization: vapidHeader_(String(device.endpoint)), TTL: "3600", Urgency: "normal" },
+      muteHttpExceptions: true,
+    });
+    const status = res.getResponseCode();
+    return { ok: status >= 200 && status < 300, gone: status === 404 || status === 410, status: status };
+  } catch (err) {
+    console.error("push failed", err && err.message);
+    return { ok: false, gone: false, status: 0 };
+  }
+}
+
+/** Queue a notice on each of this person's phones (what the service worker will ask for), then wake them. Returns { sent, failed, devices }. */
+function pushToMember_(slug, notice) {
+  const devices = devicesFor_(slug);
+  const gone = [];
+  let sent = 0;
+  let failed = 0;
+  devices.forEach((d) => {
+    withLock_(() => {
+      const list = pendingList_(d);
+      list.push(notice);
+      updateRow_("pushDevices", d._row, { pending: JSON.stringify(list.slice(-5)) });
+    });
+    const r = sendPush_(d);
+    const fails = r.ok ? 0 : Number(d.fails || 0) + 1;
+    if (r.ok) sent++;
+    else failed++;
+    if (r.gone || fails >= 8) gone.push(d._row);
+    else updateRow_("pushDevices", d._row, r.ok ? { last_ok: nowStamp_(), fails: 0 } : { fails: fails });
+  });
+  if (gone.length) withLock_(() => deleteDeviceRows_(gone));
+  return { sent: sent, failed: failed, devices: devices.length };
+}
+
+// --- Choices ---
+
+function toMinutes_(hhmm) {
+  const m = /^(\d{2}):(\d{2})$/.exec(String(hhmm));
+  return m ? Number(m[1]) * 60 + Number(m[2]) : 0;
+}
+
+function cleanTime_(value, fallback) {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(value || "").trim());
+  if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) return fallback;
+  return ("0" + Number(m[1])).slice(-2) + ":" + m[2];
+}
+
+function cleanDays_(value) {
+  const days = COPILOT_WEEKDAYS_.filter((d) => Array.isArray(value) && value.indexOf(d) >= 0);
+  return days.length ? days : COPILOT_WEEKDAYS_.slice();
+}
+
+/** Whatever the phone sent, as a safe set of choices. Everything is off until the person switches it on. */
+function cleanReminderPrefs_(raw) {
+  raw = raw && typeof raw === "object" ? raw : {};
+  const rules = {};
+  REMINDER_KINDS_.forEach((kind) => {
+    const r = raw.rules && raw.rules[kind] && typeof raw.rules[kind] === "object" ? raw.rules[kind] : {};
+    const d = REMINDER_DEFAULTS_[kind];
+    const rule = { on: r.on === true, days: cleanDays_(r.days), skip: r.skip !== false };
+    if (kind === "water") {
+      rule.every = Math.round(n_(r.every === undefined ? d.every : r.every, 1, 4));
+      rule.from = cleanTime_(r.from, d.from);
+      rule.to = cleanTime_(r.to, d.to);
+      if (toMinutes_(rule.to) < toMinutes_(rule.from)) rule.to = rule.from;
+      delete rule.skip;
+    } else {
+      rule.time = cleanTime_(r.time, d.time);
+    }
+    rules[kind] = rule;
+  });
+  const pause = /^\d{4}-\d{2}-\d{2}$/.test(String(raw.pause_until || "")) ? String(raw.pause_until) : "";
+  return { on: raw.on !== false, pause_until: pause, rules: rules };
+}
+
+function reminderRowFor_(slug) {
+  return readRows_("reminders").find((r) => String(r.slug) === slug) || null;
+}
+
+function prefsFromRow_(row) {
+  try {
+    return cleanReminderPrefs_(row && row.prefs ? JSON.parse(row.prefs) : null);
+  } catch (err) {
+    return cleanReminderPrefs_(null);
+  }
+}
+
+function sentFromRow_(row, today) {
+  try {
+    const s = row && row.sent ? JSON.parse(row.sent) : null;
+    if (s && s.date === today && Array.isArray(s.keys)) return s.keys;
+  } catch (err) {
+    // start the day fresh
+  }
+  return [];
+}
+
+function sydneyMinutes_() {
+  return toMinutes_(Utilities.formatDate(new Date(), TIMEZONE, "HH:mm"));
+}
+
+/** The minutes of the day a rule fires at (water: every N hours from..to). */
+function ruleSlots_(kind, rule) {
+  if (kind !== "water") return [toMinutes_(rule.time)];
+  const out = [];
+  for (let m = toMinutes_(rule.from); m <= toMinutes_(rule.to); m += rule.every * 60) out.push(m);
+  return out;
+}
+
+/** What is due right now: [{ kind, slot, key }], for a day with this weekday code, skipping keys already sent. */
+function dueReminders_(prefs, weekday, nowMin, sentKeys) {
+  const due = [];
+  if (!prefs.on) return due;
+  REMINDER_KINDS_.forEach((kind) => {
+    const rule = prefs.rules[kind];
+    if (!rule.on || rule.days.indexOf(weekday) < 0) return;
+    ruleSlots_(kind, rule).forEach((slot) => {
+      const key = kind + "@" + slot;
+      if (nowMin - slot >= 0 && nowMin - slot < REMINDER_WINDOW_MIN_ && sentKeys.indexOf(key) < 0) due.push({ kind: kind, slot: slot, key: key });
+    });
+  });
+  return due;
+}
+
+/** Keys for every slot today that's already gone, so saving at 1pm doesn't fire the 12:30 lunch reminder. */
+function pastKeys_(prefs, weekday, nowMin) {
+  const keys = [];
+  REMINDER_KINDS_.forEach((kind) => {
+    const rule = prefs.rules[kind];
+    if (!rule.on || rule.days.indexOf(weekday) < 0) return;
+    ruleSlots_(kind, rule).forEach((slot) => {
+      if (slot <= nowMin) keys.push(kind + "@" + slot);
+    });
+  });
+  return keys;
+}
+
+const REMINDER_TEXT_ = {
+  breakfast: ["Breakfast", "Log it with a photo. It takes a few seconds."],
+  lunch: ["Lunch", "Log it with a photo. It takes a few seconds."],
+  dinner: ["Dinner", "Log it with a photo. It takes a few seconds."],
+  snack: ["Snack time", "Had a snack? Add it to your diary."],
+  weighin: ["Weigh-in", "Step on the scale and log it."],
+  water: ["Water break", "Have a glass of water."],
+  train: ["Training today", "Your workout is ready in MaxFit."],
+  wrap: ["Day wrap-up", "Anything left to log from today?"],
+};
+
+/** One notification from what's due: the single reminder's words, or a short list when several land together. */
+function noticeFor_(kinds) {
+  const fuel = CARD_URL + "#fuel";
+  if (kinds.length === 1) {
+    const t = REMINDER_TEXT_[kinds[0]];
+    return { title: t[0], body: t[1], url: kinds[0] === "train" ? "https://maxfit.now/workout/" : fuel, tag: kinds[0] };
+  }
+  return {
+    title: "MaxFit reminders",
+    body: kinds.map((k) => REMINDER_TEXT_[k][0]).join(", "),
+    url: kinds.length === 1 || kinds.some((k) => k !== "train") ? fuel : "https://maxfit.now/workout/",
+    tag: "group",
+  };
+}
+
+/** Which due reminders to drop because the person has already done the thing. */
+function reminderSkips_(slug, member, prefs, due, date) {
+  const skip = {};
+  let logged = null;
+  const mealsLogged = () => {
+    if (!logged) {
+      logged = {};
+      readRows_("logs").forEach((r) => {
+        if (String(r.slug) === slug && String(r.log_date) === date) logged[String(r.meal)] = true;
+      });
+    }
+    return logged;
+  };
+  due.forEach((d) => {
+    const rule = prefs.rules[d.kind];
+    if (d.kind === "weighin") {
+      if (member && member.hide_weight === "Y") skip[d.key] = true;
+      else if (rule.skip && readRows_("weights").some((w) => String(w.slug) === slug && String(w.date) === date && Number(w.kg) > 0)) skip[d.key] = true;
+    } else if (d.kind === "train") {
+      if (rule.skip && trainingRowsFor_(slug).some((t) => t.date === date)) skip[d.key] = true;
+    } else if (d.kind === "wrap") {
+      const m = mealsLogged();
+      if (rule.skip && m.breakfast && m.lunch && m.dinner) skip[d.key] = true;
+    } else if (d.kind !== "water") {
+      if (rule.skip && mealsLogged()[d.kind]) skip[d.key] = true;
+    }
+  });
+  return skip;
+}
+
+/** Runs every 5 minutes: sends what's due to everyone who has reminders on and a phone signed up. */
+function sendDueReminders_() {
+  const rows = readRows_("reminders");
+  if (!rows.length) return { members: 0, sent: 0 };
+  const today = todaySydney_();
+  const weekday = MacroCore.weekdayName(today).slice(0, 3).toLowerCase();
+  const nowMin = sydneyMinutes_();
+  const devices = readRows_("pushDevices");
+  const members = readRows_("members");
+  let sent = 0;
+  let touched = 0;
+  rows.forEach((row) => {
+    const slug = String(row.slug);
+    if (!devicesFor_(slug, devices).length) return;
+    const prefs = prefsFromRow_(row);
+    if (!prefs.on || (prefs.pause_until && prefs.pause_until >= today)) return;
+    const keys = sentFromRow_(row, today);
+    const due = dueReminders_(prefs, weekday, nowMin, keys);
+    if (!due.length) return;
+    const skip = reminderSkips_(slug, members.find((m) => String(m.slug) === slug), prefs, due, today);
+    // Marked as sent before sending, so a slow run can never send the same thing twice.
+    withLock_(() => updateRow_("reminders", row._row, { sent: JSON.stringify({ date: today, keys: keys.concat(due.map((d) => d.key)) }) }));
+    const kinds = due.filter((d) => !skip[d.key]).map((d) => d.kind);
+    touched++;
+    if (!kinds.length) return;
+    sent += pushToMember_(slug, noticeFor_(kinds)).sent;
+  });
+  return { members: touched, sent: sent };
+}
+
+/** The 5-minute trigger's function (also safe to run by hand from the editor). */
+function sendDueReminders() {
+  return JSON.stringify(sendDueReminders_());
+}
+
+/** Run ONCE from the editor, or let the first saved reminder do it: sends due reminders every 5 minutes. */
+function installReminderTrigger() {
+  ScriptApp.getProjectTriggers()
+    .filter((t) => t.getHandlerFunction() === "sendDueReminders")
+    .forEach((t) => ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger("sendDueReminders").timeBased().everyMinutes(5).create();
+  return "Reminders will be checked every 5 minutes.";
+}
+
+function ensureReminderTrigger_() {
+  const cache = CacheService.getScriptCache();
+  if (cache.get("reminder_trigger")) return;
+  try {
+    if (!ScriptApp.getProjectTriggers().some((t) => t.getHandlerFunction() === "sendDueReminders")) installReminderTrigger();
+    cache.put("reminder_trigger", "1", 3600);
+  } catch (err) {
+    console.error("Couldn't install the reminder trigger", err && err.message);
+  }
+}
+
+// --- Actions ---
+
+function actionRemindersGet_(payload, member) {
+  const slug = String(member.slug);
+  return {
+    prefs: prefsFromRow_(reminderRowFor_(slug)),
+    saved: !!reminderRowFor_(slug),
+    vapidKey: vapidKeys_().pub,
+    devices: devicesFor_(slug).length,
+    hide_weight: member.hide_weight === "Y",
+  };
+}
+
+function actionRemindersSave_(payload, member) {
+  const slug = String(member.slug);
+  const prefs = cleanReminderPrefs_(payload.prefs);
+  const today = todaySydney_();
+  const weekday = MacroCore.weekdayName(today).slice(0, 3).toLowerCase();
+  const sent = JSON.stringify({ date: today, keys: pastKeys_(prefs, weekday, sydneyMinutes_()) });
+  withLock_(() => {
+    const row = reminderRowFor_(slug);
+    const fields = { prefs: JSON.stringify(prefs), sent: sent, updated_at: nowStamp_() };
+    if (row) updateRow_("reminders", row._row, fields);
+    else appendRow_("reminders", Object.assign({ slug: slug }, fields));
+  });
+  if (prefs.on && REMINDER_KINDS_.some((k) => prefs.rules[k].on)) ensureReminderTrigger_();
+  return { prefs: prefs };
+}
+
+function cleanEndpoint_(value) {
+  const e = String(value || "").trim();
+  if (e.length > 700 || !PUSH_HOSTS_.test(e)) throw userError_("bad_push", "This phone's notification service isn't supported.");
+  return e;
+}
+
+function actionPushSubscribe_(payload, member) {
+  const slug = String(member.slug);
+  const endpoint = cleanEndpoint_(payload.subscription && payload.subscription.endpoint);
+  withLock_(() => {
+    const mine = devicesFor_(slug);
+    const same = mine.find((d) => String(d.endpoint) === endpoint);
+    if (same) {
+      updateRow_("pushDevices", same._row, { ua: cleanText_(payload.ua, 160), fails: 0 });
+      return;
+    }
+    // Keep the newest few phones; the oldest make way.
+    if (mine.length >= MAX_DEVICES_) deleteDeviceRows_(mine.slice(0, mine.length - MAX_DEVICES_ + 1).map((d) => d._row));
+    appendRow_("pushDevices", { id: Utilities.getUuid(), slug: slug, endpoint: endpoint, ua: cleanText_(payload.ua, 160), created_at: nowStamp_(), fails: 0, pending: "[]" });
+  });
+  return { devices: devicesFor_(slug).length };
+}
+
+function actionPushUnsubscribe_(payload, member) {
+  const slug = String(member.slug);
+  const endpoint = String(payload.endpoint || "");
+  withLock_(() => deleteDeviceRows_(devicesFor_(slug).filter((d) => String(d.endpoint) === endpoint).map((d) => d._row)));
+  return { devices: devicesFor_(slug).length };
+}
+
+/** "Send me a test": one notification to this person's phones, right now. */
+function actionPushTest_(payload, member) {
+  const slug = String(member.slug);
+  const cache = CacheService.getScriptCache();
+  if (cache.get("pushtest_" + slug)) throw userError_("slow_down", "Give it a few seconds, then try again.");
+  cache.put("pushtest_" + slug, "1", 10);
+  if (!devicesFor_(slug).length) throw userError_("no_device", "This phone isn't signed up for notifications yet.");
+  return pushToMember_(slug, { title: "Reminders are on", body: "This is a test from MaxFit. Your reminders will come at the times you chose.", url: CARD_URL + "#fuel", tag: "test" });
+}
+
+/** The service worker asks what to show. No key: the phone's own (unguessable) push address is the proof. Gives out the oldest waiting notice, once. */
+function actionPushPeek_(payload) {
+  const endpoint = String(payload.endpoint || "");
+  if (!PUSH_HOSTS_.test(endpoint)) return { notice: null };
+  return withLock_(() => {
+    const d = readRows_("pushDevices").find((x) => String(x.endpoint) === endpoint);
+    if (!d) return { notice: null };
+    const list = pendingList_(d);
+    const notice = list.shift() || null;
+    if (notice) updateRow_("pushDevices", d._row, { pending: JSON.stringify(list) });
+    return { notice: notice };
+  });
 }

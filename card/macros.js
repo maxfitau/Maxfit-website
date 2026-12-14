@@ -350,6 +350,7 @@
       else if (returnedSession && returnedTopUp) toast(`Thanks! You have ${credits()} pay-as-you-go AI uses`);
       else if (returnedSession && state.plan && state.plan.kind === "paid") toast(`${TIER_NAMES[tier()]} is on. Welcome!`);
       startFirstOpen();
+      if (window.Reminders) Reminders.sync(MacroApi.identity().id); // keep this phone's notification sign-up current
     } catch (err) {
       if (err.code === "bad_key") {
         clearMeCache();
@@ -936,6 +937,7 @@
     els.panelFuel.innerHTML = `
       <div class="fx">
         ${headerHtml(false)}
+        ${remindOfferHtml()}
         ${mealListHtml(false)}
         <div class="fx-log">${actionsHtml(false)}</div>
         ${planAheadHtml()}
@@ -943,6 +945,22 @@
     paintRings();
     // Home shows today's food too (home.js).
     if (isToday()) document.dispatchEvent(new CustomEvent("maxfit:fuel", { detail: { targets: goalNow(), day: state.day, member: state.member } }));
+  }
+
+  /** The one-time "Want reminders?" card (reminders.js): shown until they choose or say not now. */
+  function remindOfferHtml() {
+    if (!window.Reminders || state.stale || !Reminders.offer(MacroApi.identity().id)) return "";
+    return `<section class="fuel-panel rm-offer" aria-label="Reminders">
+      <p class="rm-offer__title">Want reminders?</p>
+      <p class="rm-offer__text">Pick what you'd like a nudge about and when. You decide everything, and you can change it any time.</p>
+      <div class="rm-actions">
+        <button class="fuel-btn" type="button" data-act="remind-open">Choose reminders</button>
+        <button class="fuel-btn fuel-btn--quiet" type="button" data-act="remind-later">Not now</button>
+      </div></section>`;
+  }
+
+  function openReminders() {
+    Reminders.open({ openSheet: openSheet, closeSheet: closeSheet, toast: toast });
   }
 
   /** The same layout, empty, while the day loads. */
@@ -1085,6 +1103,14 @@
     }
     else if (act === "progress") openProgress();
     else if (act === "settings") openSettings();
+    else if (act === "remind-open") {
+      Reminders.dismissOffer(MacroApi.identity().id);
+      render();
+      openReminders();
+    } else if (act === "remind-later") {
+      Reminders.dismissOffer(MacroApi.identity().id);
+      render();
+    }
     else if (act === "targets") openTargets();
     else if (act === "plans") openUpsell();
   });
@@ -4346,6 +4372,7 @@
        <label class="fuel-toggle">Hide weight <input type="checkbox" data-hide-weight ${state.member && state.member.hide_weight ? "checked" : ""} /></label>
        <button class="fuel-btn fuel-btn--ghost" type="button" data-s="targets">Your targets</button>
        <button class="fuel-btn fuel-btn--ghost" type="button" data-s="favs">Favourites &amp; saved meals</button>
+       ${window.Reminders ? '<button class="fuel-btn fuel-btn--ghost" type="button" data-s="reminders">Reminders</button>' : ""}
        ${window.FuelIntro ? '<button class="fuel-btn fuel-btn--ghost" type="button" data-s="intro">Watch the Fuel intro</button>' : ""}
        ${
          state.aiEnabled && state.plan
@@ -4405,6 +4432,8 @@
         const up = body.querySelector('[data-s="upgrade"]');
         if (up) up.addEventListener("click", openUpsell);
         body.querySelector('[data-s="favs"]').addEventListener("click", openFavourites);
+        const remind = body.querySelector('[data-s="reminders"]');
+        if (remind) remind.addEventListener("click", openReminders);
         const intro = body.querySelector('[data-s="intro"]');
         if (intro)
           intro.addEventListener("click", () => {

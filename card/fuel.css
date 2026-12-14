@@ -818,3 +818,37 @@ html[data-theme] #panelFuel .fx-tile__sub {
   .fi, .fi__start { animation: none; }
   .fi__bar { transition: none; }
 }
+
+/* Reminders (reminders.js, 2026-12-16) */
+.rm-lead, .rm-offer__text { margin: 0 0 var(--s3, 12px); font-size: 16px; color: var(--text-2); }
+.rm-offer { margin: var(--s3, 12px) 0; }
+.rm-offer__title { margin: 0 0 4px; font-size: 18px; font-weight: 700; color: var(--text); }
+.rm-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.rm-actions .fuel-btn { flex: 1 1 140px; }
+.rm-ok { margin: 0 0 var(--s2, 8px); font-size: 16px; font-weight: 700; color: var(--text); }
+.rm-status { margin-bottom: var(--s3, 12px); }
+.rm-master { min-height: 52px; font-size: 17px; }
+.rm-pause { margin: 0 0 var(--s3, 12px); }
+.rm-group { margin-top: var(--s4, 16px); }
+.rm-group__title { margin: 0 0 4px; font-size: 18px; font-weight: 700; color: var(--text); }
+.rm-hint { margin: 0 0 var(--s2, 8px); font-size: 14px; color: var(--text-2); }
+.rm-rule { margin-bottom: 8px; padding: 0 var(--s3, 12px); border: 1px solid var(--border); border-radius: 14px; }
+.rm-rule.is-on { border-color: rgba(224, 0, 0, 0.55); }
+.rm-head { min-height: 52px; font-size: 17px; }
+.rm-details { padding-bottom: var(--s3, 12px); }
+.rm-row { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: var(--s2, 8px); }
+.rm-field { display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--text-2); }
+.rm-field .fuel-input { min-height: 48px; min-width: 120px; font-size: 16px; }
+.rm-days { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: var(--s2, 8px); }
+.rm-day {
+  min-width: 52px; min-height: 48px; padding: 0 12px; font: 600 15px var(--font-body); color: var(--text); background: none;
+  border: 1px solid var(--border); border-radius: 24px; cursor: pointer;
+}
+.rm-day[aria-pressed="true"] { color: #fff; background: #e00000; border-color: #e00000; }
+.rm-skip { min-height: 48px; font-size: 15px; }
+.rm-saved { min-height: 20px; margin: var(--s3, 12px) 0 var(--s2, 8px); font-size: 14px; color: var(--text-2); }
+/* ds.css gives every sheet control min-height 44px; reminders keep the 48px+ rule (more specific, so it wins) */
+html[data-theme] .fuel-sheet label.fuel-toggle.rm-head,
+html[data-theme] .fuel-sheet label.fuel-toggle.rm-master { min-height: 52px; }
+html[data-theme] .fuel-sheet label.fuel-toggle.rm-skip { min-height: 48px; }
+html[data-theme] .fuel-sheet .rm-field .fuel-input { min-height: 48px; }
