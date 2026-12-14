@@ -349,7 +349,7 @@
       if (returnedSession && returnedPending) toast("Thanks! Max will check this top-up and add your AI uses soon.");
       else if (returnedSession && returnedTopUp) toast(`Thanks! You have ${credits()} pay-as-you-go AI uses`);
       else if (returnedSession && state.plan && state.plan.kind === "paid") toast(`${TIER_NAMES[tier()]} is on. Welcome!`);
-      maybeFirstOpen();
+      startFirstOpen();
     } catch (err) {
       if (err.code === "bad_key") {
         clearMeCache();
@@ -4289,6 +4289,13 @@
       ${DISCLAIMER_TEXT.map((t) => `<p class="dc-text">${esc(t)}</p>`).join("")}`;
   }
 
+  /** First open: the intro video (once per member, fuel-intro.js), then the scope-of-practice note once it's closed. */
+  function startFirstOpen() {
+    const who = MacroApi.identity();
+    if (window.FuelIntro && who.id && FuelIntro.maybeShow(who.id, maybeFirstOpen)) return;
+    maybeFirstOpen();
+  }
+
   function maybeFirstOpen() {
     if (!state.member || state.member.disclaimer_accepted || scopeExempt()) return;
     openSheet(
@@ -4339,6 +4346,7 @@
        <label class="fuel-toggle">Hide weight <input type="checkbox" data-hide-weight ${state.member && state.member.hide_weight ? "checked" : ""} /></label>
        <button class="fuel-btn fuel-btn--ghost" type="button" data-s="targets">Your targets</button>
        <button class="fuel-btn fuel-btn--ghost" type="button" data-s="favs">Favourites &amp; saved meals</button>
+       ${window.FuelIntro ? '<button class="fuel-btn fuel-btn--ghost" type="button" data-s="intro">Watch the Fuel intro</button>' : ""}
        ${
          state.aiEnabled && state.plan
            ? `<div class="fuel-panel fuel-plan">
@@ -4397,6 +4405,12 @@
         const up = body.querySelector('[data-s="upgrade"]');
         if (up) up.addEventListener("click", openUpsell);
         body.querySelector('[data-s="favs"]').addEventListener("click", openFavourites);
+        const intro = body.querySelector('[data-s="intro"]');
+        if (intro)
+          intro.addEventListener("click", () => {
+            closeSheet();
+            FuelIntro.show(MacroApi.identity().id);
+          });
         const note = body.querySelector('[data-s="note"]');
         if (note)
           note.addEventListener("click", () =>
