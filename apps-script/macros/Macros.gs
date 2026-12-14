@@ -84,7 +84,7 @@
  * or change rows carrying their own id.
  */
 
-const MACROS_VERSION = "2026-12-16a";
+const MACROS_VERSION = "2026-12-17a";
 const TIMEZONE = "Australia/Sydney";
 const MAIN_SESSIONS_GID = 1169726169; // "Sessions Remaining" in the CRM sheet
 const CARD_URL = "https://maxfit.now/card/";
@@ -232,6 +232,12 @@ const TABS = {
     headers: ["slug", "prefs", "sent", "updated_at"],
     text: ["slug"],
   },
+  // Copilot memory (2026-12-17): short notes the person chose to keep, so tomorrow's chat starts with them. source: ai (the copilot suggested it) | you.
+  copilotMemory: {
+    name: "Copilot Memory",
+    headers: ["id", "slug", "note", "source", "created_at"],
+    text: ["id", "slug"],
+  },
   // Phones signed up for push notifications. pending = notices waiting for the phone to ask for them (JSON list).
   pushDevices: {
     name: "Push Devices",
@@ -327,6 +333,9 @@ const MEMBER_ACTIONS = {
   pushSubscribe: actionPushSubscribe_,
   pushUnsubscribe: actionPushUnsubscribe_,
   pushTest: actionPushTest_,
+  memoryList: actionMemoryList_,
+  memorySave: actionMemorySave_,
+  memoryDelete: actionMemoryDelete_,
 };
 
 const COACH_ACTIONS = {
@@ -3501,6 +3510,11 @@ const COPILOT_SYSTEM_PROMPT = [
   "- They can attach up to 3 photos to a message: a meal, a label, a menu, a fridge or a plate they're about to eat. Say what you can see, give a rough estimate of what's on the plate (calories and protein, roughly) and call it an estimate: you can't weigh anything from a photo. A photo is one meal, not everything they ate that day, so don't treat it as their whole day. If photos arrive as a few meals from recent days, you can look across them for patterns (protein at each meal, how much veg, how often they eat) and say so in plain words, never as a judgement.",
   "- If a photo shows a person, don't comment on their body or appearance: say you can help with the food and the training, not what someone looks like. If a photo isn't food or training related, say so kindly and ask what they'd like help with.",
   "",
+  "Memory",
+  "- The chat starts fresh every day, but the context may list \"Things they've asked you to remember\": notes they chose to save. Use them naturally (an injury means you adjust the training advice, a date means you count down to it). Don't read the list back, and don't bring a note up when it isn't relevant. If a note might be out of date (an injury from weeks ago, a temporary plan), ask how it's going instead of assuming.",
+  "- `remember` is how you offer to keep something for tomorrow. Leave it as an empty string almost every time. Fill it ONLY when they've told you something lasting and significant that tomorrow's you would want to know: an injury or niggle, their usual training days or schedule, an event or deadline with a date, a goal or a decision they've made, a strong preference or something that clearly doesn't work for them, or what happened when they tried something. Write ONE short plain line, at most 200 characters, about them in the third person without their name (\"Left knee sore since 10 Dec, avoiding deep lunges\"), turning \"yesterday\" or \"this Saturday\" into the real date from the context. At most one per reply.",
+  "- Don't fill `remember` for small talk, a one-off food question, anything already in their context (targets, weights, sets, what they've eaten) or already in the remembered notes, and NEVER anything about restricting, bingeing, purging, guilt around food or body image. They choose whether to save it, so you can mention in your reply that you've offered to remember it, but never say it's saved.",
+  "",
   "Disordered eating",
   "- If they mention restricting, skipping meals to lose weight, bingeing, purging or making themselves sick, compensating for food, or guilt or fear around eating, or they want to go much lower than is sensible: respond warmly and without judgement, give no numbers, no diet advice and no proposal, thank them for sharing, and encourage them to talk to their GP. Mention the Butterfly Foundation National Helpline on 1800 33 4673 (8am to midnight AEST/AEDT, 7 days) or butterfly.org.au. If they might be in danger right now, tell them to call 000 or Lifeline on 13 11 14.",
   "",
@@ -3513,6 +3527,7 @@ const COPILOT_SCHEMA = {
   type: "object",
   properties: {
     reply: { type: "string" },
+    remember: { type: "string" },
     proposal: {
       anyOf: [
         { type: "null" },
@@ -3553,7 +3568,7 @@ const COPILOT_SCHEMA = {
       ],
     },
   },
-  required: ["reply", "proposal"],
+  required: ["reply", "remember", "proposal"],
   additionalProperties: false,
 };
 
@@ -3856,6 +3871,11 @@ function copilotContext_(member, date) {
     lines.push("Last 14 days: logged " + stats.kcal.loggedDays + " days, averaging " + stats.kcal.avg + " kcal on those days (target " + stats.kcal.target + "); protein under 90% of target on " + stats.kcal.proteinShortDays + " of them. Days they didn't log are unknown, not zero.");
   } else lines.push("Last 14 days: nothing logged, so you don't know how they actually eat.");
   trainingLines_(trainingSnapshot_(member, date), date).forEach((l) => lines.push(l));
+  const notes = memoryFor_(slug);
+  if (notes.length) {
+    lines.push("Things they've asked you to remember (notes they saved; oldest first):");
+    notes.forEach((n) => lines.push("- (" + n.date + ") " + n.note));
+  } else lines.push("Nothing saved to memory yet.");
   return lines.join("\n");
 }
 
@@ -3927,11 +3947,72 @@ function actionCopilot_(payload, member) {
   const proposal = cleanProposal_(parsed.proposal, targetsFor_(String(member.slug)), dayTargetsFor_(String(member.slug), todaySydney_()));
   return {
     reply: String(parsed.reply || "").trim().slice(0, 1800),
+    remember: rememberOffer_(parsed.remember, String(member.slug)),
     proposal: proposal,
     // A proposal the checks threw out: the reply may still talk about it, so say so.
     proposalDropped: !!parsed.proposal && !proposal,
     aiToday: aiToday_(member),
   };
+}
+
+// --- Copilot memory (2026-12-17) ---
+
+const MEMORY_MAX_NOTES_ = 30;
+const MEMORY_NOTE_MAX_ = 240;
+
+function memoryFor_(slug) {
+  return readRows_("copilotMemory")
+    .filter((r) => String(r.slug) === slug)
+    .map((r) => ({ id: String(r.id), note: String(r.note), source: String(r.source), date: String(r.created_at).slice(0, 10), _row: r._row }))
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+}
+
+function cleanMemoryNote_(value) {
+  return cleanText_(value, MEMORY_NOTE_MAX_).replace(/\s+/g, " ").trim();
+}
+
+/** The copilot's suggested note, tidied, or "" when it's empty, already saved, or there's no room. Never saved by itself. */
+function rememberOffer_(raw, slug) {
+  const note = cleanMemoryNote_(raw);
+  if (note.length < 8) return "";
+  const have = memoryFor_(slug);
+  if (have.length >= MEMORY_MAX_NOTES_) return "";
+  return have.some((n) => n.note.toLowerCase() === note.toLowerCase()) ? "" : note;
+}
+
+function memoryOut_(n) {
+  return { id: n.id, note: n.note, source: n.source, date: n.date };
+}
+
+function actionMemoryList_(payload, member) {
+  requireCopilot_(member, false);
+  return { notes: memoryFor_(String(member.slug)).map(memoryOut_), max: MEMORY_MAX_NOTES_ };
+}
+
+function actionMemorySave_(payload, member) {
+  requireCopilot_(member, false);
+  const slug = String(member.slug);
+  const note = cleanMemoryNote_(payload.note);
+  if (note.length < 3) throw userError_("bad_note", "Write a few words to remember.");
+  return withLock_(() => {
+    const have = memoryFor_(slug);
+    const same = have.find((n) => n.note.toLowerCase() === note.toLowerCase());
+    if (!same) {
+      if (have.length >= MEMORY_MAX_NOTES_) throw userError_("memory_full", "Memory is full (" + MEMORY_MAX_NOTES_ + " notes). Remove one to make room.");
+      appendRow_("copilotMemory", { id: Utilities.getUuid(), slug: slug, note: note, source: payload.source === "ai" ? "ai" : "you", created_at: nowStamp_() });
+    }
+    return { notes: memoryFor_(slug).map(memoryOut_), max: MEMORY_MAX_NOTES_ };
+  });
+}
+
+function actionMemoryDelete_(payload, member) {
+  requireCopilot_(member, false);
+  const slug = String(member.slug);
+  return withLock_(() => {
+    const mine = memoryFor_(slug).find((n) => n.id === String(payload.note_id || ""));
+    if (mine) tab_("copilotMemory").deleteRow(mine._row);
+    return { notes: memoryFor_(slug).map(memoryOut_), max: MEMORY_MAX_NOTES_ };
+  });
 }
 
 /** The person tapped Apply on a proposal: validated again here, then saved like their own edit. */

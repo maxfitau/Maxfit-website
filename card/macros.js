@@ -3009,12 +3009,47 @@
         }
         if (m.pending) return `<div class="fuel-msg"><span class="fuel-typing"><i></i><i></i><i></i></span></div>`;
         if (m.note) return `<div class="fuel-msg fuel-msg--note">${esc(m.content)}</div>`;
-        if (m.proposal) return `<div class="fuel-msg">${esc(m.content).replace(/\n/g, "<br>")}${proposalHtml(m)}</div>`;
+        if (m.proposal) return `<div class="fuel-msg">${esc(m.content).replace(/\n/g, "<br>")}${proposalHtml(m)}${rememberHtml(m)}</div>`;
         return `<div class="fuel-msg${m.error ? " fuel-msg--error" : ""}">${esc(m.content).replace(/\n/g, "<br>")}${
           m.error || scopeExempt() ? "" : `<span class="fuel-msg__guide">${esc(GUIDANCE_LINE)}</span>`
-        }</div>`;
+        }${rememberHtml(m)}</div>`;
       })
       .join("");
+  }
+
+  /** Under a copilot reply that said something worth keeping: the note it suggests, with Save. Nothing is saved until they tap. */
+  function rememberHtml(m) {
+    if (!m.remember) return "";
+    if (m.remembered) return `<div class="fuel-remember is-done"><p class="fuel-remember__done">${MaxSvg("check", 16)} Saved to memory: ${esc(m.remember)}</p></div>`;
+    if (m.rememberNo) return "";
+    return `<div class="fuel-remember">
+      <p class="fuel-remember__label">Remember this for tomorrow?</p>
+      <p class="fuel-remember__note">${esc(m.remember)}</p>
+      <div class="fuel-remember__actions">
+        <button class="fuel-btn" type="button" data-remember-save="${esc(String(m.id))}">Save to memory</button>
+        <button class="fuel-btn fuel-btn--quiet" type="button" data-remember-no="${esc(String(m.id))}">No thanks</button>
+      </div></div>`;
+  }
+
+  /** The Memory strip above the copilot chat: what's saved, with Remove, and a box to add your own note. */
+  function memoryHtml() {
+    const mem = state.memory;
+    if (!mem || !mem.loaded) return "";
+    const n = mem.notes.length;
+    const head = `<button class="fuel-memory__toggle" type="button" data-memory-toggle aria-expanded="${mem.open}">${MaxSvg("book-open", 16)} Memory · ${n ? `${n} note${n === 1 ? "" : "s"}` : "nothing saved yet"}<span class="fuel-memory__chev" aria-hidden="true">${mem.open ? "−" : "+"}</span></button>`;
+    if (!mem.open) return head;
+    const list = n
+      ? `<ul class="fuel-memory__list">${mem.notes
+          .map((x) => `<li><span>${esc(x.note)}<small>${esc(dayLabel(x.date))}</small></span><button class="fuel-btn fuel-btn--quiet" type="button" data-memory-del="${esc(x.id)}" aria-label="Remove this note">Remove</button></li>`)
+          .join("")}</ul>`
+      : `<p class="fuel-disclaimer">Nothing yet. When something important comes up in the chat, you'll be offered to save it here.</p>`;
+    return `${head}<div class="fuel-memory__body">
+      <p class="fuel-disclaimer">Copilot reads these at the start of every day, so you don't have to repeat yourself. Remove anything that's out of date.</p>
+      ${list}
+      <form class="fuel-inline" data-memory-form autocomplete="off">
+        <input class="fuel-input" name="note" maxlength="240" placeholder="Add a note, e.g. I train Mon, Wed, Fri at 6am" aria-label="Add a note for Copilot to remember" />
+        <button class="fuel-btn" type="submit">Add</button>
+      </form></div>`;
   }
 
   /** The copilot's suggested targets next to today's, with Apply. Nothing changes until it's tapped. */
@@ -3066,7 +3101,7 @@
     openSheet(
       `<h2 class="fuel-sheet__title" id="fuelSheetTitle">${scopeExempt() ? "Fuel copilot" : "Ask about healthy eating"}</h2>
        <p class="fuel-sheet__sub" data-chat-left>${esc(aiLeftText() || planText())}</p>
-       ${scopeExempt() ? `<div class="fuel-insights" data-insights hidden></div>` : ""}
+       ${scopeExempt() ? `<div class="fuel-insights" data-insights hidden></div><div class="fuel-memory" data-memory></div>` : ""}
        <div class="fuel-chat" data-chat>${chatHtml()}</div>
        ${scopeExempt() ? `<div class="fuel-attach" data-attach></div>` : ""}
        <form class="fuel-inline" data-chat-form autocomplete="off">
@@ -3193,6 +3228,7 @@
             const data = await MacroApi.call(scopeExempt() ? "copilot" : "chat", Object.assign({ date: state.viewDate, messages: history }, sending.length ? { images: sending.map((p) => p.b64) } : {}), { timeoutMs: 90000 });
             Object.assign(pending, { pending: false, content: data.reply });
             if (data.proposal) Object.assign(pending, { proposal: data.proposal, id: ++state.chatId });
+            if (data.remember) Object.assign(pending, { remember: data.remember, id: pending.id || ++state.chatId });
             else if (data.proposalDropped) pending.content += "\n\n(I can't suggest those numbers here. Fuel's safety checks stop changes that are too low or too big in one step.)";
             setAiToday(data.aiToday);
             const left = body.querySelector("[data-chat-left]");
@@ -3257,7 +3293,88 @@
               });
           }
         }
+        // Memory (2026-12-17): notes they chose to keep, which Copilot reads at the start of every day.
+        const memBox = body.querySelector("[data-memory]");
+        const paintMemory = () => {
+          if (memBox) memBox.innerHTML = memoryHtml();
+        };
+        if (memBox) {
+          if (!state.memory || state.memory.id !== MacroApi.identity().id) state.memory = { id: MacroApi.identity().id, notes: [], loaded: false, open: false };
+          paintMemory();
+          MacroApi.call("memoryList")
+            .then((r) => {
+              state.memory.notes = r.notes || [];
+              state.memory.loaded = true;
+              paintMemory();
+            })
+            .catch(() => {
+              // An older backend: the chat works without memory.
+            });
+          memBox.addEventListener("click", async (e) => {
+            if (e.target.closest("[data-memory-toggle]")) {
+              state.memory.open = !state.memory.open;
+              paintMemory();
+              return;
+            }
+            const del = e.target.closest("[data-memory-del]");
+            if (!del) return;
+            del.disabled = true;
+            try {
+              const r = await MacroApi.call("memoryDelete", { note_id: del.dataset.memoryDel });
+              state.memory.notes = r.notes || [];
+            } catch (err) {
+              toast(err.message);
+            }
+            paintMemory();
+          });
+          memBox.addEventListener("submit", async (e) => {
+            e.preventDefault();
+            const form = e.target.closest("[data-memory-form]");
+            const note = form && form.note.value.trim();
+            if (!note) return;
+            form.querySelector("button").disabled = true;
+            try {
+              const r = await MacroApi.call("memorySave", { note: note, source: "you" });
+              state.memory.notes = r.notes || [];
+              toast("Saved to memory");
+            } catch (err) {
+              toast(err.message);
+            }
+            paintMemory();
+          });
+        }
         box.addEventListener("click", async (e) => {
+          const keep = e.target.closest("[data-remember-save]");
+          const skip = e.target.closest("[data-remember-no]");
+          if (keep || skip) {
+            const m = state.chat.find((x) => x.remember && String(x.id) === String((keep || skip).dataset[keep ? "rememberSave" : "rememberNo"]));
+            if (!m || m.remembered) return;
+            if (skip) {
+              m.rememberNo = true;
+              saveChat();
+              paint();
+              return;
+            }
+            keep.disabled = true;
+            keep.textContent = "Saving…";
+            try {
+              const r = await MacroApi.call("memorySave", { note: m.remember, source: "ai" });
+              m.remembered = true;
+              if (state.memory) {
+                state.memory.notes = r.notes || [];
+                state.memory.loaded = true;
+              }
+              paintMemory();
+              toast("Saved. Copilot will remember it tomorrow.");
+            } catch (err) {
+              keep.disabled = false;
+              keep.textContent = "Save to memory";
+              toast(err.message);
+            }
+            saveChat();
+            paint();
+            return;
+          }
           const starter = e.target.closest("[data-starter]");
           if (starter) {
             send(starter.dataset.starter);
