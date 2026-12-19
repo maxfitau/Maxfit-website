@@ -457,9 +457,15 @@ function renderQR(value) {
  * 1). `freeOwed` means a nutrition punch just completed a card, so the
  * free session is waiting for their next check-in. The pegs stay as they
  * were; the sentence under them replaces the old "9/10".
+ * It is a one-time sign-up bonus (Max, 2026-12-19): once the 10th session is
+ * in and the free one used, the whole block goes away, and it never starts a
+ * second card at 20.
  */
 function renderLoyalty(punches, freeOwed) {
-  const progress = freeOwed ? 10 : punches % 10;
+  const finished = !freeOwed && punches >= 10;
+  els.loyaltyBlock.hidden = finished;
+  if (finished) return;
+  const progress = freeOwed ? 10 : punches;
   const left = 10 - progress;
   els.loyaltyText.textContent = freeOwed ? "Your next session is free!" : `${left} more and your next one's free`;
   els.loyaltyBar.innerHTML = "";
@@ -513,19 +519,17 @@ async function assignedWorkoutSummary_(clientSlug) {
       ),
     ];
 
+    // A/B weeks (2026-12-18): which workouts run today depends on which week it is; see WorkoutSchedule in sheet.js.
     let todayName = null;
+    let week = null;
     if (col.days >= 0) {
-      const todayAbbr = DAY_ABBR[new Date().getDay()];
-      const scheduledToday = names.filter((name) =>
-        mine.some((r) => {
-          if ((col.workoutName >= 0 ? String(r[col.workoutName] || "").trim() : "") !== name) return false;
-          const days = String(r[col.days] || "").split(",").map((d) => d.trim());
-          return days.includes(todayAbbr);
-        })
-      );
+      const schedule = WorkoutSchedule.fromRows(rows, col, clientSlug);
+      const today = WorkoutSchedule.today();
+      week = WorkoutSchedule.weekOn(schedule, today);
+      const scheduledToday = names.filter((name) => WorkoutSchedule.scheduledOn(schedule, today).includes(name));
       if (scheduledToday.length === 1) todayName = scheduledToday[0];
       // Rest day: they have days set, and none of them is today.
-      restDay = !scheduledToday.length && mine.some((r) => String(r[col.days] || "").trim());
+      restDay = !scheduledToday.length && WorkoutSchedule.hasDays(schedule);
     }
 
     // Exercises per named workout, for the Today card's "6 exercises".
@@ -535,7 +539,7 @@ async function assignedWorkoutSummary_(clientSlug) {
       counts[name] = (counts[name] || 0) + 1;
     });
 
-    return { count: mine.length, names, todayName, counts, restDay };
+    return { count: mine.length, names, todayName, counts, restDay, week };
   } catch (err) {
     return { count: 0, names: [], todayName: null, counts: {} };
   }
@@ -643,7 +647,8 @@ const pluralEx_ = (n) => `${n} exercise${n === 1 ? "" : "s"}`;
 
 /** The big "Today" card: which workout, how many exercises, and one button into it. */
 async function renderToday_(data, workoutSummary) {
-  const { count: assignedCount, names: workoutNames, todayName, counts, restDay } = workoutSummary;
+  const { count: assignedCount, names: workoutNames, todayName, counts, restDay, week } = workoutSummary;
+  const weekTag = week ? ` · Week ${week}` : "";
   const href = `../workout/?id=${encodeURIComponent(data.clientSlug)}`;
   const named = (name) => `${href}&workout=${encodeURIComponent(name)}`;
 
@@ -665,17 +670,17 @@ async function renderToday_(data, workoutSummary) {
     const done = workoutDoneToday();
     // Their program has set days and today isn't one of them.
     if (restDay && !done) {
-      setToday_({ label: "Today", title: "Rest day", meta: "Nothing scheduled. You can still train.", button: "See workouts", href, quiet: true, greeting: "Hi" });
+      setToday_({ label: "Today", title: "Rest day", meta: `Nothing scheduled${weekTag}. You can still train.`, button: "See workouts", href, quiet: true, greeting: "Hi" });
       return;
     }
     const pick = workoutNames.length > 1 && !todayName;
     if (pick) {
-      setToday_({ title: "Pick today's workout", meta: `${workoutNames.length} workouts in your program`, button: "Choose workout", href, done });
+      setToday_({ title: "Pick today's workout", meta: `${workoutNames.length} workouts in your program${weekTag}`, button: "Choose workout", href, done });
       return;
     }
     const name = workoutNames.length === 1 ? workoutNames[0] : todayName;
     const n = name ? counts[name] || assignedCount : assignedCount;
-    setToday_({ title: name || "Your workout", meta: pluralEx_(n), button: done ? "View workout" : "Start workout", href: name && !done ? named(name) : href, done });
+    setToday_({ title: name || "Your workout", meta: pluralEx_(n) + weekTag, button: done ? "View workout" : "Start workout", href: name && !done ? named(name) : href, done });
     return;
   }
 

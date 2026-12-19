@@ -36,6 +36,22 @@ const Reminders = (function () {
   const DAYS = [["mon", "Mon"], ["tue", "Tue"], ["wed", "Wed"], ["thu", "Thu"], ["fri", "Fri"], ["sat", "Sat"], ["sun", "Sun"]];
   const DEFAULT_TIME = { breakfast: "07:30", lunch: "12:30", dinner: "18:30", snack: "15:30", weighin: "07:00", train: "16:00", wrap: "20:30" };
 
+  // Turning notifications on with nothing chosen would mean nothing is ever sent, so it starts with these (all editable, all switchable off).
+  const STARTER = ["breakfast", "lunch", "dinner"];
+
+  function anyRuleOn(prefs) {
+    return !!prefs && Object.keys(KIND_LABELS).some((k) => prefs.rules && prefs.rules[k] && prefs.rules[k].on);
+  }
+
+  function applyStarter(prefs) {
+    prefs.on = true;
+    STARTER.forEach((k) => {
+      const r = prefs.rules[k];
+      r.on = true;
+      if (!r.time) r.time = DEFAULT_TIME[k];
+    });
+  }
+
   const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
   function inDemo() {
@@ -201,8 +217,12 @@ const Reminders = (function () {
       return `<div class="fuel-panel rm-status"><p class="fuel-empty">Notifications are turned off for MaxFit on this phone. Turn them on in your phone's settings, then come back here.</p></div>`;
     }
     if (s.phone) {
+      const none = !anyRuleOn(s.prefs);
+      const starterWords = STARTER.map((k) => `${KIND_LABELS[k]} ${DEFAULT_TIME[k]}`).join(", ");
       return `<div class="fuel-panel rm-status">
         <p class="rm-ok">Notifications are on for this phone.</p>
+        ${s.starter ? `<p class="rm-hint">To get you going, ${esc(starterWords)} are switched on below. Change the times, pick other days or switch any off.</p>` : ""}
+        ${none ? `<p class="rm-warn">No reminders are switched on yet, so nothing will be sent. Pick some below, or start with the usual three.</p><button class="fuel-btn" type="button" data-rm-starter>Switch on Breakfast, Lunch and Dinner</button>` : ""}
         <div class="rm-actions">
           <button class="fuel-btn fuel-btn--ghost" type="button" data-rm-test>Send me a test</button>
           <button class="fuel-btn fuel-btn--quiet" type="button" data-rm-off>Turn off on this phone</button>
@@ -222,7 +242,7 @@ const Reminders = (function () {
       const p = s.prefs;
       const paused = p.pause_until && p.pause_until >= todayStr();
       body.innerHTML = `<h2 class="fuel-sheet__title" id="fuelSheetTitle">Reminders</h2>
-        <p class="rm-lead">You choose what you hear about, when, and how often. Everything starts off. Change it any time.</p>
+        <p class="rm-lead">You choose what you hear about, when, and how often. Turn notifications on for this phone, then switch on the reminders you want. Change it any time.</p>
         ${statusHtml(s)}
         <label class="fuel-toggle rm-master">Reminders ${paused ? "(paused)" : ""} <input type="checkbox" data-rm-master ${p.on ? "checked" : ""} /></label>
         <label class="rm-field rm-pause"><span>Pause for a while</span>
@@ -327,11 +347,22 @@ const Reminders = (function () {
             await enable(cfg.vapidKey);
             s.phone = true;
             s.prefs = cfg.prefs;
+            if (!anyRuleOn(s.prefs)) {
+              applyStarter(s.prefs); // asking for notifications and picking nothing would send nothing
+              s.starter = true;
+              queueSave();
+            }
             ctx.toast("Notifications are on");
           } catch (err) {
             ctx.toast(err.message);
           }
           repaint();
+        } else if (btn.matches("[data-rm-starter]")) {
+          applyStarter(s.prefs);
+          s.starter = true;
+          queueSave();
+          repaint();
+          ctx.toast("Switched on");
         } else if (btn.matches("[data-rm-test]")) {
           btn.disabled = true;
           try {

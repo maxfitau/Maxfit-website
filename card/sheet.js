@@ -204,7 +204,9 @@ function fetchWorkoutExercises() {
           exercise: findColumn(header, "Exercise"),
           sets: findColumn(header, "Target Sets"),
           reps: findColumn(header, "Target Reps"),
-          days: findColumn(header, "Days"),
+          days: findColumn(header, "Days"), // the days of an "A" week (or of every week when the client has no B week)
+          daysB: findColumn(header, "Days B"), // the days of a "B" week; "none" = this workout rests in B weeks
+          weekAStart: findColumn(header, "Week A Start"), // a date in a week that is an A week; weeks alternate from there
           workoutOrder: findColumn(header, "Workout Order"),
           notes: findColumn(header, "Exercise Notes"), // the coach's tip for one exercise
           workoutNotes: findColumn(header, "Workout Notes"), // a note for the whole workout (repeated on each of its rows)
@@ -224,6 +226,97 @@ function fetchWorkoutExercises() {
   }
   return workoutExercisesPromise;
 }
+
+/**
+ * A/B training weeks (2026-12-18). A workout's "Days" are its days in an A week; "Days B" are its days
+ * in a B week ("none" = it rests that week). A client whose workouts have no Days B at all trains the
+ * same every week, as before. "Week A Start" is any date in a week that is an A week: weeks alternate
+ * A, B, A, B from there (Monday to Sunday). The same maths is in Macros.gs (scheduledOn_), which the
+ * tests hold to the same answers.
+ *
+ *   WorkoutSchedule.fromRows(rows, col, clientSlug) -> { ab, anchor, workouts: [{ name, days, daysB }] }
+ *   WorkoutSchedule.weekOn(schedule, "YYYY-MM-DD")  -> "A" | "B" | null (null when no A/B)
+ *   WorkoutSchedule.scheduledOn(schedule, ymd)     -> [workout names that day]
+ *   WorkoutSchedule.hasDays(schedule)              -> true when any workout has a day set
+ *   WorkoutSchedule.daysFor(workout, week)         -> ["Mon", ...] for that week
+ */
+const WorkoutSchedule = (function () {
+  const ABBR = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+  function parseDays_(text) {
+    return String(text || "")
+      .split(",")
+      .map((d) => d.trim())
+      .filter((d) => ABBR.indexOf(d) >= 0);
+  }
+
+  function dayNumber_(ymd) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(ymd || ""));
+    return m ? Math.floor(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) / 86400000) : NaN;
+  }
+
+  function weekIndex_(ymd) {
+    const n = dayNumber_(ymd);
+    return Number.isFinite(n) ? Math.floor((n + 3) / 7) : NaN; // days since 1970-01-01 (a Thursday), so +3 puts the week break on Monday
+  }
+
+  function fromRows(rows, col, clientSlug) {
+    const byName = new Map();
+    let ab = false;
+    let anchor = "";
+    for (const r of rows || []) {
+      if (String(r[col.client] || "").trim().toLowerCase() !== clientSlug) continue;
+      const name = (col.workoutName >= 0 ? String(r[col.workoutName] || "").trim() : "") || "Today's Workout";
+      if (!byName.has(name)) byName.set(name, { name: name, days: new Set(), daysB: new Set(), bText: "" });
+      const w = byName.get(name);
+      if (col.days >= 0) parseDays_(r[col.days]).forEach((d) => w.days.add(d));
+      if (col.daysB >= 0) {
+        const text = String(r[col.daysB] || "").trim();
+        if (text) {
+          ab = true;
+          w.bText = text;
+          parseDays_(text).forEach((d) => w.daysB.add(d));
+        }
+      }
+      if (col.weekAStart >= 0 && !anchor && /^\d{4}-\d{2}-\d{2}/.test(String(r[col.weekAStart] || "").trim())) anchor = String(r[col.weekAStart]).trim().slice(0, 10);
+    }
+    return { ab: ab, anchor: anchor, workouts: Array.from(byName.values()).map((w) => ({ name: w.name, days: Array.from(w.days), daysB: Array.from(w.daysB), bSet: !!w.bText })) };
+  }
+
+  function weekOn(schedule, ymd) {
+    if (!schedule || !schedule.ab) return null;
+    const a = weekIndex_(schedule.anchor);
+    const w = weekIndex_(ymd);
+    if (!Number.isFinite(w)) return null;
+    if (!Number.isFinite(a)) return "A"; // no start date saved yet: every week counts as A until the builder sets one
+    return (((w - a) % 2) + 2) % 2 === 0 ? "A" : "B";
+  }
+
+  function daysFor(workout, week) {
+    // In an A/B client a workout with no Days B is not scheduled in B weeks.
+    return week === "B" ? workout.daysB || [] : workout.days || [];
+  }
+
+  function scheduledOn(schedule, ymd) {
+    const n = dayNumber_(ymd);
+    if (!schedule || !Number.isFinite(n)) return [];
+    const abbr = ABBR[new Date(n * 86400000).getUTCDay()];
+    const week = weekOn(schedule, ymd);
+    return schedule.workouts.filter((w) => daysFor(w, week).indexOf(abbr) >= 0).map((w) => w.name);
+  }
+
+  function hasDays(schedule) {
+    return !!schedule && schedule.workouts.some((w) => w.days.length || w.daysB.length);
+  }
+
+  /** Today's date on this device as "YYYY-MM-DD". */
+  function today() {
+    const d = new Date();
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  }
+
+  return { today: today, fromRows: fromRows, weekOn: weekOn, daysFor: daysFor, scheduledOn: scheduledOn, hasDays: hasDays, ABBR: ABBR };
+})();
 
 let mixItUpPromise;
 

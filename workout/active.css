@@ -529,6 +529,23 @@ html[data-theme] #workout .workout__drop {
     ". . kg reps tick";
 }
 
+/* The latest session was at another gym: one small grey line across the top, the usual row under it (2026-12-19). */
+html[data-theme] #workout .workout__set--compact.workout__set--recent {
+  grid-template-areas:
+    "recent recent recent recent recent"
+    "num last kg reps tick";
+}
+
+html[data-theme] #workout .workout__set--compact .workout__set-recent {
+  grid-area: recent;
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.3;
+  color: var(--grey);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
 html[data-theme] #workout .workout__set--compact .workout__set-num {
   grid-area: num;
   width: 40px;

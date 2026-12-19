@@ -877,3 +877,13 @@ html[data-theme] .fuel-sheet .fuel-remember .fuel-btn,
 html[data-theme] .fuel-sheet .fuel-memory__list .fuel-btn,
 html[data-theme] .fuel-sheet .fuel-memory .fuel-inline .fuel-btn,
 html[data-theme] .fuel-sheet .fuel-memory .fuel-inline .fuel-input { min-height: 48px; }
+
+/* Rest-day numbers inside Your targets (2026-12-18) */
+.tg-rest { margin-top: var(--s3, 12px); padding-top: var(--s3, 12px); border-top: 1px solid var(--border); }
+.tg-rest .rm-days { margin-top: 8px; }
+.tg-rest .tg-rest__sched { flex: 1 1 100%; }
+.tg-rest .rm-day[aria-disabled="true"] { opacity: 0.45; cursor: default; }
+html[data-theme] .fuel-sheet label.fuel-toggle.tg-rest__head { min-height: 52px; }
+html[data-theme] .fuel-sheet .tg-rest .rm-day { min-height: 48px; }
+
+.rm-warn { margin: 0 0 var(--s2, 8px); font-size: 15px; font-weight: 600; color: var(--text); }

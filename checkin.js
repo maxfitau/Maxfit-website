@@ -108,6 +108,8 @@ async function loadClientWorkouts(memberName) {
   const { rows, col } = await fetchWorkoutExercises();
 
   const groups = new Map();
+  const schedule = WorkoutSchedule.fromRows(rows, col, clientSlug);
+  const scheduledNames = WorkoutSchedule.scheduledOn(schedule, WorkoutSchedule.today());
   for (const r of rows) {
     if (String(r[col.client] || "").trim().toLowerCase() !== clientSlug) continue;
     if (!(r[col.exercise] || "").trim() || parseSessions(r[col.sets], 0) <= 0) continue;
@@ -117,9 +119,6 @@ async function loadClientWorkouts(memberName) {
     const group = groups.get(name);
     group.count++;
     if (!Number.isFinite(group.order) && col.workoutOrder >= 0) group.order = Number(r[col.workoutOrder]);
-    if (col.days >= 0) {
-      String(r[col.days] || "").split(",").map((d) => d.trim()).filter(Boolean).forEach((d) => group.days.add(d));
-    }
   }
 
   // Unordered workouts tie at a large finite number (Infinity - Infinity would be NaN).
@@ -128,8 +127,7 @@ async function loadClientWorkouts(memberName) {
     (a, b) => (Number.isFinite(a.order) ? a.order : UNORDERED) - (Number.isFinite(b.order) ? b.order : UNORDERED)
   );
 
-  const today = DAY_ABBR[new Date().getDay()];
-  const scheduledToday = list.filter((g) => g.days.has(today));
+  const scheduledToday = list.filter((g) => scheduledNames.includes(g.name));
   const todayGroup = scheduledToday.length === 1 ? scheduledToday[0] : null;
   if (todayGroup) {
     list.splice(list.indexOf(todayGroup), 1);
@@ -265,8 +263,10 @@ async function init() {
     });
   }
 
-  // Loyalty punchcard: every 10th visit (their 10th, 20th, 30th...) is free,
-  // and so is their very first ever visit. Pre-tick the box either way —
+  // Loyalty punchcard (Max, 2026-12-19: a one-time sign-up bonus, not a
+  // repeating one): their 10th visit is free, once, and so is their very
+  // first ever visit. After that the card is finished and nothing repeats at
+  // 20 or 30. Pre-tick the box either way —
   // staff can still untick it, or tick it manually for any other reason
   // (e.g. a one-off comp).
   // The card counts class visits PLUS bonus punches: FUEL's (5 green days in
@@ -280,7 +280,7 @@ async function init() {
   const freeOwed = col.freeOwed >= 0 && String(match[col.freeOwed] || "").trim().toUpperCase() === "Y";
   const cardBefore = totalBefore + punches;
   const isFirstVisit = totalBefore === 0;
-  const isMilestoneVisit = !isFirstVisit && (cardBefore + 1) % 10 === 0;
+  const isMilestoneVisit = !isFirstVisit && cardBefore + 1 === 10;
   if (isFirstVisit || isMilestoneVisit || freeOwed) {
     els.freeCheckbox.checked = true;
     els.freeRow.classList.add("checkin__free--suggested");

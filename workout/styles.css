@@ -1616,6 +1616,13 @@ a.workout__exercise-name-link {
   color: var(--grey-light);
 }
 
+.workout__simple-recent {
+  margin: 0;
+  font-family: var(--font-body);
+  font-size: 14px;
+  color: var(--grey);
+}
+
 .workout__simple-watch-row {
   display: flex;
   justify-content: center;

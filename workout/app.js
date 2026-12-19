@@ -773,6 +773,11 @@ function lastTimeText_(last) {
   return last.gym ? `${numbers} at ${last.gym}` : `${numbers} (gym not saved)`;
 }
 
+/** "Last session at Glebe: 40 kg × 8": the small grey line above "Previous" when the latest session was at another gym. */
+function recentSessionText_(recent) {
+  return `Last session at ${recent.gym}: ${formatWeight(recent.weight)} kg${Number.isFinite(recent.reps) ? ` × ${recent.reps}` : ""}`;
+}
+
 function buildFirstTimeNote_() {
   const note = document.createElement("p");
   note.className = "workout__gym-note";
@@ -800,6 +805,7 @@ function buildSetRow(exercise, setNumber, initial, onSave, options) {
   row._saved = initial.saved ? { weight: initial.weight, reps: initial.reps } : null;
   row._touched = false;
   row._last = initial.last && Number.isFinite(initial.last.weight) ? { ...initial.last } : null;
+  row._recent = initial.recent && Number.isFinite(initial.recent.weight) && initial.recent.gym ? { ...initial.recent } : null; // the latest session at another gym
   // Indirection so a superset's round-navigation logic can rewire what
   // saving this exact row does (rest or not, which round opens next) once
   // it's built — see renderSupersetBody_. Everything else just calls it.
@@ -894,6 +900,14 @@ function buildSetRow(exercise, setNumber, initial, onSave, options) {
     num.className = "workout__set-num";
     num.textContent = String(setNumber);
     row.appendChild(num);
+
+    if (row._recent) {
+      const recent = document.createElement("p");
+      recent.className = "workout__set-recent";
+      recent.textContent = recentSessionText_(row._recent);
+      row.classList.add("workout__set--recent");
+      row.appendChild(recent);
+    }
 
     const last = document.createElement("p");
     last.className = "workout__set-last";
@@ -1217,6 +1231,12 @@ function buildExerciseSets_(ctx, exercise, savedSets, onSave, rowOptions) {
   const historySets = mostRecentSessionSets(setRows, setCol, clientSlug, key, ctx.beforeKey, perGym ? ctx.gym || "" : undefined);
   // Never done it at this gym: show what they did elsewhere, but don't fill it in.
   const elsewhere = perGym && !historySets ? mostRecentSessionSets(setRows, setCol, clientSlug, key, ctx.beforeKey) : null;
+  // Done it here before, but the latest session was somewhere else (2026-12-19): keep this gym's numbers as the main ones and
+  // add the other gym's, small, above them, so a Glebe session isn't hidden by an older one here. Gym-specific exercises only:
+  // a free weight's "last time" already is the latest session anywhere. A latest session with no gym saved is skipped.
+  const latestAnywhere = perGym && historySets ? mostRecentSessionSets(setRows, setCol, clientSlug, key, ctx.beforeKey) : null;
+  const latestGym = latestAnywhere ? [...latestAnywhere.values()][0].gym : "";
+  const recentSets = latestAnywhere && latestGym && gymKey(latestGym) !== gymKey(ctx.gym) ? latestAnywhere : null;
   const maxHistSetNumber = historySets ? Math.max(...historySets.keys()) : 0;
   const firstSetHistory = historySets ? historySets.get(1) : null;
   const historyWeight = firstSetHistory ? firstSetHistory.weight : null;
@@ -1231,20 +1251,32 @@ function buildExerciseSets_(ctx, exercise, savedSets, onSave, rowOptions) {
     return set ? { ...set, elsewhere: true } : null;
   };
 
+  /** The latest session at another gym, for this set number (null when the latest session was here). */
+  let recentShown = ""; // the line already on a set above: the same words aren't repeated on every set
+  const recentFor = (setNumber) => {
+    if (!recentSets) return null;
+    const set = recentSets.get(setNumber) || recentSets.get(Math.max(...recentSets.keys())) || null;
+    if (!set) return null;
+    const text = `${set.weight}|${set.reps}|${set.gym}`;
+    if (text === recentShown) return null;
+    recentShown = text;
+    return set;
+  };
+
   function addRow(addedByClient) {
     const setNumber = rows.length + 1;
     let initial = null;
 
     const saved = savedSets.get(setNumber);
     if (saved) {
-      initial = { weight: saved.weight, reps: saved.reps, saved: true, suggestion: false, last: lastFor(setNumber) };
+      initial = { weight: saved.weight, reps: saved.reps, saved: true, suggestion: false, last: lastFor(setNumber), recent: recentFor(setNumber) };
     } else if (addedByClient && rows.length) {
       // An extra set is most likely "same again" — start from the set above,
       // unless that one was done on another gym's machine.
       const previous = rows[rows.length - 1];
       const above = rowValues(previous);
       const otherMachine = perGym && previous._gym && gymKey(previous._gym) !== gymKey(ctx.gym);
-      if (above.valid && !otherMachine) initial = { weight: above.weight, reps: above.reps, saved: false, suggestion: true, last: lastFor(setNumber) };
+      if (above.valid && !otherMachine) initial = { weight: above.weight, reps: above.reps, saved: false, suggestion: true, last: lastFor(setNumber), recent: recentFor(setNumber) };
     }
     if (!initial) {
       // Set-for-set against last session where possible (today's Set 2 gets
@@ -1254,6 +1286,7 @@ function buildExerciseSets_(ctx, exercise, savedSets, onSave, rowOptions) {
       const hist = historySets && (historySets.get(setNumber) || historySets.get(maxHistSetNumber));
       initial = {
         last: lastFor(setNumber),
+        recent: recentFor(setNumber),
         weight: hist ? hist.weight : prefillWeight,
         reps: hist ? hist.reps : null,
         saved: false,
@@ -3099,6 +3132,12 @@ function layoutSimple_(ctx) {
     exName.appendChild(makeExerciseNameLink_(ctx, exercise.name)); // opens its library detail (the muscles live there); the draft is saved first
     card.appendChild(exName);
 
+    if (step.row._recent) {
+      const recent = document.createElement("p");
+      recent.className = "workout__simple-recent";
+      recent.textContent = recentSessionText_(step.row._recent);
+      card.appendChild(recent);
+    }
     const last = document.createElement("p");
     last.className = "workout__simple-last";
     last.textContent = step.row._last ? `Last time: ${lastTimeText_(step.row._last)}` : "No history yet";
@@ -5048,6 +5087,7 @@ async function init() {
   let setRows, setCol;
   let startingWeights;
   let exerciseNameOptions;
+  let todaySchedule = { ab: false, anchor: "", workouts: [] }; // A/B weeks (2026-12-18)
 
   try {
     BodyWeight.load(); // for the "last at this gym" hint on the review screen; never waited for, never fails
@@ -5058,6 +5098,7 @@ async function init() {
       GymPicker.load(), // never fails: no list still leaves Home, Park and Add my gym
     ]);
     sharedExercises_ = sharedExerciseNames(exerciseDefaults);
+    todaySchedule = WorkoutSchedule.fromRows(workout.rows, workout.col, clientSlug);
 
     const clientExercises = workout.rows
       .filter((r) => String(r[workout.col.client] || "").trim().toLowerCase() === clientSlug)
@@ -5146,8 +5187,9 @@ async function init() {
     (a, b) => (workoutOrderByName[a] ?? UNORDERED) - (workoutOrderByName[b] ?? UNORDERED)
   );
   // Workouts the builder scheduled for today's weekday ("Days" column) go first in the picker with a Today pill (2026-11-24).
-  const todayAbbr = DAY_ABBR[new Date(`${sydneyDateStr()}T00:00:00Z`).getUTCDay()];
-  const todayWorkouts = new Set(workoutNames.filter((n) => workoutGroups[n].some((ex) => ex.days.includes(todayAbbr))));
+  // With A/B weeks (2026-12-18) today's workout depends on which week it is: WorkoutSchedule in sheet.js.
+  const todayScheduled = WorkoutSchedule.scheduledOn(todaySchedule, sydneyDateStr());
+  const todayWorkouts = new Set(workoutNames.filter((n) => todayScheduled.includes(n)));
   // No early return for an empty list any more (2026-11-08) — "Log
   // something else" below still needs to show even with nothing assigned.
 

@@ -13,7 +13,7 @@
 <script src="../card/theme.js?v=20261210c"></script>
 <link rel="stylesheet" href="../card/styles.css?v=20261210c" />
 <link rel="stylesheet" href="../checkin.css?v=20261027b" />
-<link rel="stylesheet" href="builder.css?v=20261213a" />
+<link rel="stylesheet" href="builder.css?v=20261218a" />
 <link rel="stylesheet" href="exercise-picker.css?v=20261210c" />
 <link rel="stylesheet" href="exercise-manager.css?v=20261213a" />
 <link rel="stylesheet" href="../card/coach-shell.css?v=20261210c" />
@@ -71,9 +71,23 @@
         </p>
       </div>
 
-      <div class="builder__field">
+      <div class="builder__field" id="scheduleField">
         <span class="card__label">Which days? (optional)</span>
+        <div class="builder__modes" id="weekMode" role="group" aria-label="Weeks">
+          <button class="builder__mode builder__mode--active" id="modeSame" type="button" aria-pressed="true">Same every week</button>
+          <button class="builder__mode" id="modeAB" type="button" aria-pressed="false">A and B weeks</button>
+        </div>
+        <span class="builder__sub" id="daysLabelA" hidden>A week</span>
         <div class="builder__days" id="daysPicker"></div>
+        <span class="builder__sub" id="daysLabelB" hidden>B week (leave empty to rest this workout in B weeks)</span>
+        <div class="builder__days" id="daysPickerB" hidden></div>
+        <div class="builder__thisweek" id="thisWeekRow" hidden>
+          <span class="builder__sub" id="thisWeekText">This week is</span>
+          <div class="builder__modes builder__modes--small">
+            <button class="builder__mode" id="thisWeekA" type="button" aria-pressed="false">A week</button>
+            <button class="builder__mode" id="thisWeekB" type="button" aria-pressed="false">B week</button>
+          </div>
+        </div>
       </div>
 
       <div class="builder__exercises" id="exerciseRows"></div>
@@ -132,10 +146,10 @@
 
 <datalist id="workoutNameOptions"></datalist>
 
-<script src="../card/sheet.js?v=20261213a"></script>
+<script src="../card/sheet.js?v=20261218a"></script>
 <script src="../card/muscle-map.js?v=20261107b"></script>
 <script src="heatmap.js?v=20261109a"></script>
-<script src="builder.js?v=20261212a"></script>
+<script src="builder.js?v=20261218a"></script>
 <script src="exercise-picker.js?v=20261107b"></script>
 <script src="exercise-manager.js?v=20261107b"></script>
 <script src="../card/icons.js?v=20261210c"></script>

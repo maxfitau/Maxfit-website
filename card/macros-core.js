@@ -329,7 +329,7 @@ const MacroCore = (function () {
    * or before it. history: [{ effective_date, kcal, protein_g, … }].
    * null before the first target (or when the latest row is a "cleared" one).
    */
-  function targetOn(history, date) {
+  function targetOn(history, date, opts) {
     let best = null;
     let dayOnly = null;
     (history || []).forEach((h) => {
@@ -344,7 +344,12 @@ const MacroCore = (function () {
     if (!best || num_(best.kcal) <= 0) return null;
     // Rest days (2026-12-13): the same row can carry separate numbers for the weekdays Max or the
     // person calls rest days, e.g. "sun,wed". Past days keep the pattern that applied to them.
-    if (num_(best.rest_kcal) > 0 && String(best.rest_days || "").toLowerCase().split(",").map((s) => s.trim()).indexOf(WEEKDAY_CODES[new Date(utcOf_(date)).getUTCDay()]) >= 0) {
+    // "schedule" in rest_days (2026-12-18) = the days their training program has no workout, A/B weeks included;
+    // the caller says which dates those are with opts.isRest(date), because the program lives in the CRM sheet.
+    const restDays = String(best.rest_days || "").toLowerCase().split(",").map((s) => s.trim());
+    const restToday =
+      restDays.indexOf(WEEKDAY_CODES[new Date(utcOf_(date)).getUTCDay()]) >= 0 || (restDays.indexOf("schedule") >= 0 && !!opts && typeof opts.isRest === "function" && opts.isRest(date) === true);
+    if (num_(best.rest_kcal) > 0 && restToday) {
       return Object.assign({}, best, {
         kcal: num_(best.rest_kcal),
         protein_g: num_(best.rest_protein_g),
@@ -376,13 +381,13 @@ const MacroCore = (function () {
    * One Monday–Sunday week. dayTotals: { "YYYY-MM-DD": totals }.
    * Returns { weekStart, days: [{ date, logged, green, target }], greenDays, earnsPunch }.
    */
-  function weekSummary(dayTotals, history, weekStart) {
+  function weekSummary(dayTotals, history, weekStart, opts) {
     const days = [];
     let green = 0;
     for (let i = 0; i < 7; i++) {
       const date = addDays(weekStart, i);
       const totals = (dayTotals || {})[date] || null;
-      const target = targetOn(history, date);
+      const target = targetOn(history, date, opts);
       const isGreen = isGreenDay(totals, target);
       if (isGreen) green++;
       days.push({ date: date, logged: !!(totals && num_(totals.kcal) > 0), green: isGreen, target: target });

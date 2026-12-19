@@ -507,7 +507,8 @@
   /** "Rest day" / "Training day · today only" next to the numbers, when they differ from the usual. */
   function dayTagHtml() {
     const d = state.dayTargets;
-    if (!d || d.type === "base") return "";
+    if (!d) return "";
+    if (d.type === "base") return state.restPlan ? `<p class="fx-daytag">Training day</p>` : ""; // with a rest plan, say which kind of day this is
     const name = d.type === "rest" ? "Rest day" : d.label || "Changed for today";
     return `<p class="fx-daytag">${esc(name)}${d.type === "custom" ? " · today only" : ""}</p>`;
   }
@@ -3630,6 +3631,12 @@
     const tw = p.thisWeek;
     const daysLeft = tw.days.filter((d) => d.date >= p.today).length;
     const lines = [];
+    // The free session is a one-time bonus: once it's done there are no punches to earn, so the week is just the week.
+    if (p.loyalty && p.loyalty.done) {
+      if (lw.greenDays > 0) lines.push(`Last week: ${lw.greenDays} green day${lw.greenDays === 1 ? "" : "s"}.`);
+      lines.push(tw.greenDays >= need ? "A strong week so far. Nice work." : `This week: ${tw.greenDays} green day${tw.greenDays === 1 ? "" : "s"} so far.`);
+      return lines.join(" ");
+    }
     if (lw.earnsPunch) {
       lines.push(lw.awarded ? `Last week: ${lw.greenDays} green days = +1 punch.` : `Last week: ${lw.greenDays} green days. Your punch lands on your card by tomorrow morning.`);
     } else if (lw.greenDays > 0) {
@@ -3644,8 +3651,8 @@
   }
 
   function pegsHtml(loyalty) {
-    if (!loyalty) return "";
-    const filled = loyalty.owed ? 10 : (loyalty.attended + loyalty.punches) % 10;
+    if (!loyalty || loyalty.done) return "";
+    const filled = loyalty.owed ? 10 : Math.min(10, loyalty.attended + loyalty.punches);
     let pegs = "";
     for (let i = 0; i < 10; i++) {
       pegs += `<div class="card__loyalty-peg${i < filled ? " card__loyalty-peg--filled" : i === 9 ? " card__loyalty-peg--next" : ""}"></div>`;
@@ -4271,6 +4278,37 @@
    * ranges from the Nutrient Reference Values, as information only. Nothing
    * is worked out for them. Under 1,200 kcal won't save (Max's call).
    */
+  // Rest-day numbers inside "Your targets" (2026-12-18): the numbers above are the training-day numbers; a rest plan is its own four numbers
+  // plus which days they apply to: chosen weekdays, or "schedule" = the days their training program has nothing on (A/B weeks included).
+  const REST_DAYS = [["mon", "Mon"], ["tue", "Tue"], ["wed", "Wed"], ["thu", "Thu"], ["fri", "Fri"], ["sat", "Sat"], ["sun", "Sun"]];
+
+  function restSectionHtml_() {
+    const rp = state.restPlan;
+    const v = (k) => (rp && rp[k] > 0 ? Math.round(rp[k]) : "");
+    const days = rp ? rp.days : [];
+    const field = (k, label, unit) => `
+      <div class="tg-field">
+        <label class="tg-label" for="tg-rest_${k}">${label}</label>
+        <span class="tg-input"><input id="tg-rest_${k}" name="rest_${k}" type="text" inputmode="numeric" value="${esc(v(k))}" /><span>${unit}</span></span>
+      </div>`;
+    return `<div class="tg-rest" data-rest>
+      <label class="fuel-toggle tg-rest__head">Different numbers on rest days <input type="checkbox" data-rest-on ${rp ? "checked" : ""} /></label>
+      <div data-rest-body ${rp ? "" : "hidden"}>
+        <p class="tg-info">The numbers above are for training days. These are for rest days.</p>
+        ${field("kcal", "Calories", "kcal")}${field("protein_g", "Protein", "g")}${field("carbs_g", "Carbs", "g")}${field("fat_g", "Fat", "g")}
+        <p class="card__label">Which days are rest days?</p>
+        <div class="rm-days">
+          <button class="rm-day tg-rest__sched" type="button" data-rest-mode="schedule" aria-pressed="${days.indexOf("schedule") >= 0}">The days I'm not training</button>
+        </div>
+        <p class="tg-note" data-rest-sched-note>Checking your training program…</p>
+        <p class="card__label">Or pick the days yourself</p>
+        <div class="rm-days">
+          ${REST_DAYS.map(([code, label]) => `<button class="rm-day" type="button" data-rest-day="${code}" aria-pressed="${days.indexOf(code) >= 0}">${label}</button>`).join("")}
+        </div>
+      </div>
+    </div>`;
+  }
+
   function openTargets() {
     const g = state.targets || {};
     const val = (k) => (g[k] > 0 ? Math.round(g[k]) : "");
@@ -4326,6 +4364,7 @@
            )
            .join("")}
          <p class="tg-sum" data-sum hidden></p>
+         ${restSectionHtml_()}
          <p class="fuel-error" data-targets-error hidden></p>
          <p class="tg-note"><b>General ranges for adults</b> (share of daily energy): protein ${MacroCore.AMDR.protein_g.join("–")}%, fat ${MacroCore.AMDR.fat_g.join("–")}%, carbs ${MacroCore.AMDR.carbs_g.join("–")}%. Source: Nutrient Reference Values for Australia and New Zealand (eatforhealth.gov.au). This is general information, not a recommendation for you.</p>
          <a class="tg-link" href="${EAT_FOR_HEALTH_CALCULATOR}" target="_blank" rel="noopener">Not sure where to start? Eat for Health's energy calculator gives a general estimate <span aria-hidden="true">↗</span></a>
@@ -4356,6 +4395,53 @@
           sum.hidden = !all || Math.abs(shares.macroKcal - Number(t.kcal)) <= Number(t.kcal) * 0.05;
           if (!sum.hidden) sum.textContent = `Your protein, carbs and fat add up to about ${int(shares.macroKcal)} kcal.`;
         };
+        // Rest-day plan (2026-12-18)
+        const restOn = body.querySelector("[data-rest-on]");
+        const restBody = body.querySelector("[data-rest-body]");
+        const schedBtn = body.querySelector("[data-rest-mode]");
+        const schedNote = body.querySelector("[data-rest-sched-note]");
+        const dayBtns = Array.from(body.querySelectorAll("[data-rest-day]"));
+        let scheduleOk = false;
+        restOn.addEventListener("change", () => {
+          restBody.hidden = !restOn.checked;
+          err.hidden = true;
+        });
+        const setPressed = (btn, on) => btn.setAttribute("aria-pressed", String(on));
+        schedBtn.addEventListener("click", () => {
+          if (!scheduleOk) return;
+          setPressed(schedBtn, schedBtn.getAttribute("aria-pressed") !== "true");
+          dayBtns.forEach((b) => setPressed(b, false));
+          err.hidden = true;
+        });
+        dayBtns.forEach((b) =>
+          b.addEventListener("click", () => {
+            setPressed(b, b.getAttribute("aria-pressed") !== "true");
+            setPressed(schedBtn, false);
+            err.hidden = true;
+          })
+        );
+        const readRest = () => {
+          const t = {};
+          ["kcal", "protein_g", "carbs_g", "fat_g"].forEach((k) => (t[k] = form.elements["rest_" + k].value.replace(/[^0-9]/g, "")));
+          const days = schedBtn.getAttribute("aria-pressed") === "true" ? ["schedule"] : dayBtns.filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.dataset.restDay);
+          return { t: t, days: days };
+        };
+        // Does their program say which days they train? Asked after the sheet is open, so it never delays it.
+        schedBtn.setAttribute("aria-disabled", "true");
+        MacroApi.call("scheduleInfo", {})
+          .then((info) => {
+            scheduleOk = !!(info && info.has);
+            schedBtn.setAttribute("aria-disabled", String(!scheduleOk));
+            if (!scheduleOk) {
+              schedNote.textContent = "Your program doesn't have training days set yet. Once it does, you can follow it here. For now, pick the days yourself.";
+              return;
+            }
+            const next = (info.next || []).map((n) => `${n.day} ${n.workouts.length ? n.workouts.join(" + ") : "rest"}`).join(", ");
+            schedNote.textContent = (info.ab && info.week ? `This week is week ${info.week} of your A and B weeks. ` : "") + `Next 7 days: ${next}.`;
+          })
+          .catch(() => {
+            schedNote.textContent = "Couldn't check your program right now. You can still pick the days yourself.";
+          });
         const calcFill = body.querySelector("[data-calc-fill]");
         if (calcFill) {
           calcFill.addEventListener("click", () => {
@@ -4394,12 +4480,31 @@
             err.hidden = false;
             return;
           }
+          // Rest-day plan: checked here for a plain message, and again on the server.
+          let rest = null;
+          if (restOn.checked) {
+            const r = readRest();
+            const rc = MacroCore.checkTargets(r.t, { exempt: scopeExempt() });
+            if (!rc.ok) {
+              err.textContent = "Rest days: " + rc.errors.join(" ");
+              err.hidden = false;
+              return;
+            }
+            if (!r.days.length) {
+              err.textContent = "Pick which days are your rest days.";
+              err.hidden = false;
+              return;
+            }
+            rest = Object.assign({}, rc.targets, { days: r.days });
+          }
           const btn = body.querySelector("[data-save-targets]");
           btn.disabled = true;
           btn.textContent = "Saving…";
           try {
-            const data = await MacroApi.call("saveTargets", { targets: check.targets });
+            const data = await MacroApi.call("saveTargets", { targets: check.targets, rest: rest, date: state.viewDate });
             state.targets = data.targets;
+            state.restPlan = data.restPlan || null;
+            if (data.dayTargets !== undefined) state.dayTargets = data.dayTargets || null;
             render();
             closeSheet();
             toast("Targets saved");

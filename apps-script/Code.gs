@@ -36,7 +36,7 @@ const GYM_ALWAYS_ = ["Home", "Park / outdoors"]; // always offered by the app; n
 // Changes whenever this file does, and is shown when you open the deployed
 // URL in a browser (see doGet) — the quick way to tell whether a redeploy
 // actually took, instead of guessing from behaviour.
-const BACKEND_VERSION = "2026-12-13b";
+const BACKEND_VERSION = "2026-12-19a";
 
 function getSheetByGid_(gid) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -95,7 +95,7 @@ function backfillTokens() {
  */
 function setupWorkoutSheets() {
   getOrCreateSheetByName_(EXERCISES_SHEET_NAME, ["Name", "Movement", "Body Part", "Default Starting Weight (kg)"]);
-  getOrCreateSheetByName_(WORKOUT_EXERCISES_SHEET_NAME, ["Client", "Workout Name", "Order", "Exercise", "Target Sets", "Target Reps", "Days", "Workout Order", "Exercise Notes", "Workout Notes", "Superset", "Superset Rest", "Block Type", "Work Seconds", "Rest Seconds", "Combos", "Run By", "Easier Option", "Drop Sets"]);
+  getOrCreateSheetByName_(WORKOUT_EXERCISES_SHEET_NAME, ["Client", "Workout Name", "Order", "Exercise", "Target Sets", "Target Reps", "Days", "Workout Order", "Exercise Notes", "Workout Notes", "Superset", "Superset Rest", "Block Type", "Work Seconds", "Rest Seconds", "Combos", "Run By", "Easier Option", "Drop Sets", "Days B", "Week A Start"]);
   getOrCreateSheetByName_(LOGGED_SETS_SHEET_NAME, ["Client", "Workout Name", "Exercise", "Set Number", "Weight (kg)", "Reps", "Date", "Timestamp", "Notes", "Duration (s)", "Type", "Distance (km)", "Gym"]);
   Logger.log("Workout sheets ready.");
 }
@@ -811,6 +811,9 @@ function doPost(e) {
   }
   if (action === "addExercise") {
     return withLock_(() => handleAddExercise_(payload));
+  }
+  if (action === "setProgramWeek") {
+    return withLock_(() => handleSetProgramWeek_(payload));
   }
   if (action === "reorderWorkouts") {
     return withLock_(() => handleReorderWorkouts_(payload));
@@ -1783,13 +1786,13 @@ function maybeApplyReferralBonus_(sheet, row) {
   if (referrerRow > 0 && referrerRow !== row) addReferralPunch_(sheet, col, referrerRow); // nobody earns from their own sessions
 }
 
-/** +1 Referral Punch for the client on `row`; sets "Free Session Owed" when that fills a card of 10 (class visits + Fuel + referral + manual punches). */
+/** +1 Referral Punch for the client on `row`; sets "Free Session Owed" when that takes the card to exactly 10 (class visits + Fuel + referral + manual punches). The card is one-time: past 10 nothing is owed (Max, 2026-12-19). */
 function addReferralPunch_(sheet, col, row) {
   const cell = sheet.getRange(row, col.referralPunches + 1);
   const punches = toSessionCount_(cell.getValue()) + 1;
   cell.setValue(punches);
   const count = (c) => (c >= 0 ? toSessionCount_(sheet.getRange(row, c + 1).getValue()) : 0);
-  if ((count(col.totalAttended) + count(col.nutritionPunches) + count(col.manualPunches) + punches) % 10 === 0) {
+  if ((count(col.totalAttended) + count(col.nutritionPunches) + count(col.manualPunches) + punches) === 10) { // the card fills once (2026-12-19)
     sheet.getRange(row, col.freeOwed + 1).setValue("Y");
   }
 }
@@ -1799,7 +1802,7 @@ function addReferralPunch_(sheet, col, row) {
  * per paid session added by hand-editing their own Paid Sessions, the same
  * way addReferralPunch_ above is called once per paid session for whoever
  * referred them. Sets "Free Session Owed" on the same all-sources total
- * (class visits + Fuel + referral + manual punches) hitting a multiple of 10.
+ * (class visits + Fuel + referral + manual punches) reaching exactly 10: the free session is a one-time bonus, so nothing is owed at 20 or 30.
  */
 function addManualSessionPunch_(sheet, col, row) {
   if (col.manualPunches < 0 || col.freeOwed < 0) return;
@@ -1807,7 +1810,7 @@ function addManualSessionPunch_(sheet, col, row) {
   const punches = toSessionCount_(cell.getValue()) + 1;
   cell.setValue(punches);
   const count = (c) => (c >= 0 ? toSessionCount_(sheet.getRange(row, c + 1).getValue()) : 0);
-  if ((count(col.totalAttended) + count(col.nutritionPunches) + count(col.referralPunches) + punches) % 10 === 0) {
+  if ((count(col.totalAttended) + count(col.nutritionPunches) + count(col.referralPunches) + punches) === 10) { // the card fills once (2026-12-19)
     sheet.getRange(row, col.freeOwed + 1).setValue("Y");
   }
 }
@@ -2027,6 +2030,9 @@ function handleAssignWorkout_(payload) {
   const exercises = Array.isArray(payload.exercises) ? payload.exercises : [];
   const days = Array.isArray(payload.days) ? payload.days.map((d) => String(d).trim()).filter(Boolean) : [];
   const workoutNote = cleanNote_(payload.workoutNote, 1000);
+  // A/B weeks: daysB is an array when this workout has its own B-week days, otherwise (null/missing) it runs the same every week.
+  const daysBIn = cleanDaysB_(payload.daysB);
+  const thisWeek = payload.thisWeek === "B" ? "B" : payload.thisWeek === "A" ? "A" : "";
   if (!clientSlug || !workoutName || !exercises.length) {
     return jsonResponse_({ status: "error", message: "Missing client, workout name, or exercises." });
   }
@@ -2058,7 +2064,17 @@ function handleAssignWorkout_(payload) {
     runBy: findColumn_(header, "Run By"),
     easierOption: findColumn_(header, "Easier Option"),
     dropSets: findColumn_(header, "Drop Sets"),
+    daysB: findColumn_(header, "Days B"),
+    weekAStart: findColumn_(header, "Week A Start"),
   };
+
+  // Does this client already train in A/B weeks? (Any of their rows has Days B.) Read before this workout's rows go.
+  let clientIsAB = false;
+  if (col.daysB >= 0 && lastRow >= 2) {
+    sheet.getRange(2, 1, lastRow - 1, header.length).getValues().forEach((r) => {
+      if (String(r[col.client] || "").trim().toLowerCase() === clientSlug && String(r[col.daysB] || "").trim()) clientIsAB = true;
+    });
+  }
 
   // A resave keeps this workout's existing position in the chip/picker
   // order; a genuinely new workout goes on the end (one past whatever the
@@ -2086,6 +2102,9 @@ function handleAssignWorkout_(payload) {
   // repeated the same way) rather than needing a separate one-row-per-
   // workout summary tab.
   const daysStr = days.join(",");
+  // Days B for this workout: its own B days, or (the client trains A/B but this one is "same every week") the same days. Blank when the client has no B week.
+  const goesAB = daysBIn !== null || clientIsAB;
+  const daysBStr = !goesAB ? "" : (daysBIn !== null ? daysBIn : days).join(",") || "none";
 
   const newRows = exercises.map((ex, i) => {
     const row = new Array(header.length).fill("");
@@ -2096,6 +2115,7 @@ function handleAssignWorkout_(payload) {
     row[col.sets] = Number(ex && ex.sets) || 0;
     row[col.reps] = String((ex && ex.reps) || "").trim();
     if (col.days >= 0) row[col.days] = daysStr;
+    if (col.daysB >= 0) row[col.daysB] = daysBStr;
     if (col.workoutOrder >= 0) row[col.workoutOrder] = workoutOrderValue;
     // The workout-level note is repeated on every row, same as Days.
     row[col.exerciseNotes] = cleanNote_(ex && ex.note, 300);
@@ -2145,6 +2165,37 @@ function handleAssignWorkout_(payload) {
   });
   sheet.getRange(sheet.getLastRow() + 1, 1, newRows.length, header.length).setValues(newRows);
 
+  // The client just became an A/B client: their other workouts have no Days B yet, so they'd vanish from B weeks. They run the same both weeks until edited.
+  if (goesAB && !clientIsAB && col.daysB >= 0) {
+    const last = sheet.getLastRow();
+    const rng = sheet.getRange(2, 1, last - 1, header.length);
+    const all = rng.getValues();
+    let touched = false;
+    all.forEach((r) => {
+      if (String(r[col.client] || "").trim().toLowerCase() !== clientSlug || String(r[col.workoutName] || "").trim() === workoutName) return;
+      if (String(r[col.daysB] || "").trim()) return;
+      r[col.daysB] = String(r[col.days] || "").trim() || "none";
+      touched = true;
+    });
+    if (touched) {
+      const daysBRange = sheet.getRange(2, col.daysB + 1, last - 1, 1);
+      daysBRange.setValues(all.map((r) => [r[col.daysB]]));
+    }
+  }
+  // Which weeks are A: the one asked for, else the client's saved start (copied onto the new rows), else this week is A.
+  if (goesAB && col.weekAStart >= 0) {
+    const lastNow = sheet.getLastRow();
+    let saved = "";
+    if (lastNow >= 2) {
+      const who = sheet.getRange(2, col.client + 1, lastNow - 1, 1).getValues();
+      const starts = sheet.getRange(2, col.weekAStart + 1, lastNow - 1, 1).getValues();
+      who.forEach((r, i) => {
+        if (!saved && String(r[0] || "").trim().toLowerCase() === clientSlug && /^\d{4}-\d{2}-\d{2}/.test(String(starts[i][0] || "").trim())) saved = String(starts[i][0]).trim().slice(0, 10);
+      });
+    }
+    setClientColumn_(sheet, col.weekAStart, col.client, clientSlug, thisWeek ? weekAStartFor_(thisWeek) : saved || weekAStartFor_("A"));
+  }
+
   // notesSupported/boxingSupported let the builder tell a deployment that
   // stored the tips/boxing fields from an older one that would have
   // quietly ignored them.
@@ -2152,7 +2203,63 @@ function handleAssignWorkout_(payload) {
   // lives on the Exercises tab rather than on this workout's rows.
   setHideFromProgress_(exercises.filter((ex) => ex && typeof ex.hideFromProgress === "boolean" && String(ex.name || "").trim()));
 
-  return jsonResponse_({ status: "success", notesSupported: true, supersetRestSupported: true, boxingSupported: col.blockType >= 0, dropSetsSupported: col.dropSets >= 0, progressFlagSupported: true });
+  return jsonResponse_({ status: "success", notesSupported: true, supersetRestSupported: true, boxingSupported: col.blockType >= 0, dropSetsSupported: col.dropSets >= 0, progressFlagSupported: true, abWeeksSupported: col.daysB >= 0 && col.weekAStart >= 0 });
+}
+
+// ---------------------------------------------------------------------------
+// A/B training weeks (2026-12-18). "Days" are a workout's days in an A week, "Days B" in a B week
+// ("none" = rests that week); no Days B anywhere for a client = the same every week. "Week A Start"
+// (the Monday of an A week, repeated on every one of the client's rows) says which weeks are A.
+// ---------------------------------------------------------------------------
+
+function sydneyYmd_() {
+  return Utilities.formatDate(new Date(), TIMEZONE, "yyyy-MM-dd");
+}
+
+/** The Monday on or before a "YYYY-MM-DD" date, plus `shift` days. */
+function mondayOfYmd_(ymd, shift) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd);
+  const t = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  const dow = new Date(t).getUTCDay();
+  return Utilities.formatDate(new Date(t - ((dow + 6) % 7) * 86400000 + (shift || 0) * 86400000), "UTC", "yyyy-MM-dd");
+}
+
+/** The Monday to store so that THIS week is an A week or a B week. */
+function weekAStartFor_(thisWeek) {
+  return mondayOfYmd_(sydneyYmd_(), thisWeek === "B" ? -7 : 0);
+}
+
+function cleanDaysB_(value) {
+  const ok = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  return Array.isArray(value) ? value.map((d) => String(d).trim()).filter((d) => ok.indexOf(d) >= 0) : null;
+}
+
+/** Writes one value into one column for all of a client's rows (text, so a date stays "2026-12-14"). */
+function setClientColumn_(sheet, col, clientCol, clientSlug, value) {
+  const last = sheet.getLastRow();
+  if (col < 0 || last < 2) return;
+  const clients = sheet.getRange(2, clientCol + 1, last - 1, 1).getValues();
+  const range = sheet.getRange(2, col + 1, last - 1, 1);
+  range.setNumberFormat("@");
+  const cells = range.getValues();
+  clients.forEach((r, i) => {
+    if (String(r[0] || "").trim().toLowerCase() === clientSlug) cells[i][0] = value;
+  });
+  range.setValues(cells);
+}
+
+/** Max (PIN): "this week is an A week / a B week" for one client, without saving a workout. */
+function handleSetProgramWeek_(payload) {
+  if (!checkPin_(payload.pin)) return jsonResponse_({ status: "unauthorized" });
+  const clientSlug = String(payload.clientSlug || "").trim().toLowerCase();
+  const thisWeek = payload.thisWeek === "B" ? "B" : payload.thisWeek === "A" ? "A" : "";
+  if (!clientSlug || !thisWeek) return jsonResponse_({ status: "error", message: "Missing client or week." });
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(WORKOUT_EXERCISES_SHEET_NAME);
+  if (!sheet) return jsonResponse_({ status: "error", message: "Run setupWorkoutSheets first." });
+  const header = ensureWorkoutExercisesColumns_(sheet);
+  const anchor = weekAStartFor_(thisWeek);
+  setClientColumn_(sheet, findColumn_(header, "Week A Start"), findColumn_(header, "Client"), clientSlug, anchor);
+  return jsonResponse_({ status: "success", weekAStart: anchor });
 }
 
 /**
@@ -2606,6 +2713,8 @@ function ensureWorkoutExercisesColumns_(sheet) {
     "Block Type", "Work Seconds", "Rest Seconds", "Combos", "Run By", "Easier Option",
     // Drop sets (2026-11-17): how many drops the coach planned on this exercise's last set, 1-3; blank = none.
     "Drop Sets",
+    // A/B training weeks (2026-12-18): Days B = the days in a B week ("none" = rests that week); Week A Start = a date in an A week, weeks alternate from there.
+    "Days B", "Week A Start",
   ]);
 }
 

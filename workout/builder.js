@@ -78,6 +78,15 @@ const els = {
   workoutNameOptions: document.getElementById("workoutNameOptions"),
   chips: document.getElementById("existingWorkoutChips"),
   daysPicker: document.getElementById("daysPicker"),
+  daysPickerB: document.getElementById("daysPickerB"),
+  daysLabelA: document.getElementById("daysLabelA"),
+  daysLabelB: document.getElementById("daysLabelB"),
+  modeSame: document.getElementById("modeSame"),
+  modeAB: document.getElementById("modeAB"),
+  thisWeekRow: document.getElementById("thisWeekRow"),
+  thisWeekText: document.getElementById("thisWeekText"),
+  thisWeekA: document.getElementById("thisWeekA"),
+  thisWeekB: document.getElementById("thisWeekB"),
   rows: document.getElementById("exerciseRows"),
   addButton: document.getElementById("addExerciseButton"),
   pinRow: document.getElementById("pinRow"),
@@ -941,20 +950,28 @@ async function updateWeekPanel_() {
 
   Object.keys(clientWorkouts).forEach((key) => {
     const w = clientWorkouts[key];
-    const mult = w.days && w.days.length ? w.days.length : 1;
+    const mult = weeklyRuns_(w.days, w.daysB, clientSchedule_ && clientSchedule_.ab);
     if (!w.days || !w.days.length) anyNoDays = true;
     addSavedWeekWorkout_(savedAcc, w.exercises, mult);
     if (key !== currentWorkoutKey) addSavedWeekWorkout_(plannedAcc, w.exercises, mult);
   });
 
   const currentDays = getSelectedDays();
-  const currentMult = currentDays.length ? currentDays.length : 1;
+  const currentMult = weeklyRuns_(currentDays, scheduleMode_ === "ab" ? getSelectedDaysB() : clientSchedule_ && clientSchedule_.ab ? currentDays : null, scheduleMode_ === "ab" || (clientSchedule_ && clientSchedule_.ab));
   if (!currentDays.length) anyNoDays = true;
   const currentExercises = currentEditorWeekExercises_(index);
   currentExercises.forEach((ex) => addWeekContribution_(plannedAcc, ex.name, ex.primaryMuscles, ex.secondaryMuscles, ex.muscleWeights, ex.sets * currentMult));
 
   renderWeekPanel_(plannedAcc, savedAcc, "");
   els.weekNoDaysNote.hidden = !anyNoDays;
+}
+
+/** Sessions a week for the planner: the days ticked, or the average of the A and B weeks when they differ; at least 1 so an unscheduled workout still counts once. */
+function weeklyRuns_(daysA, daysB, ab) {
+  const a = daysA ? daysA.length : 0;
+  const b = ab && daysB ? daysB.length : a;
+  const avg = (a + b) / 2;
+  return avg > 0 ? avg : 1;
 }
 
 function addRow(exercise) {
@@ -1520,34 +1537,141 @@ function setWorkoutNote(text) {
   if (els.workoutNote) els.workoutNote.value = text || "";
 }
 
-/** One toggle chip per weekday, built once — schedules which day(s) this named workout is meant for, so the card can name it instead of just saying "tap to choose". Entirely optional: a workout with no days selected still works exactly as before. */
+/** One toggle chip per weekday, built once for each picker — schedules which day(s) this named workout is meant for, so the card can name it instead of just saying "tap to choose". Entirely optional: a workout with no days selected still works exactly as before. The second picker is the B week (A/B weeks, 2026-12-18). */
 function buildDaysPicker() {
-  els.daysPicker.innerHTML = "";
-  for (const day of DAY_ABBR) {
-    const chip = document.createElement("button");
-    chip.type = "button";
-    chip.className = "builder__day";
-    chip.textContent = day[0];
-    chip.setAttribute("aria-label", day);
-    chip.dataset.day = day;
-    chip.addEventListener("click", () => {
-      chip.classList.toggle("builder__day--active");
-      updateWeekPanel_(); // days scheduled change this workout's week-panel multiplier
-    });
-    els.daysPicker.appendChild(chip);
-  }
+  [els.daysPicker, els.daysPickerB].forEach((picker) => {
+    picker.innerHTML = "";
+    for (const day of DAY_ABBR) {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "builder__day";
+      chip.textContent = day[0];
+      chip.setAttribute("aria-label", day);
+      chip.dataset.day = day;
+      chip.addEventListener("click", () => {
+        chip.classList.toggle("builder__day--active");
+        updateWeekPanel_(); // days scheduled change this workout's week-panel multiplier
+      });
+      picker.appendChild(chip);
+    }
+  });
+}
+
+function pickedDays_(picker) {
+  return Array.from(picker.querySelectorAll(".builder__day--active")).map((chip) => chip.dataset.day);
 }
 
 function getSelectedDays() {
-  return Array.from(els.daysPicker.querySelectorAll(".builder__day--active")).map((chip) => chip.dataset.day);
+  return pickedDays_(els.daysPicker);
 }
 
-function setSelectedDays(days) {
+function getSelectedDaysB() {
+  return pickedDays_(els.daysPickerB);
+}
+
+function setPickedDays_(picker, days) {
   const wanted = new Set(days || []);
-  els.daysPicker.querySelectorAll(".builder__day").forEach((chip) => {
+  picker.querySelectorAll(".builder__day").forEach((chip) => {
     chip.classList.toggle("builder__day--active", wanted.has(chip.dataset.day));
   });
 }
+
+function setSelectedDays(days) {
+  setPickedDays_(els.daysPicker, days);
+}
+
+// --- A/B training weeks (2026-12-18) ---
+let scheduleMode_ = "same"; // "same" = every week, "ab" = this workout has its own B week
+let clientSchedule_ = null; // WorkoutSchedule.fromRows for the picked client
+let pendingThisWeek_ = ""; // "A" | "B" chosen for a client who isn't A/B yet; sent with the next save
+
+function setScheduleMode_(mode) {
+  scheduleMode_ = mode === "ab" ? "ab" : "same";
+  const ab = scheduleMode_ === "ab";
+  els.modeSame.classList.toggle("builder__mode--active", !ab);
+  els.modeAB.classList.toggle("builder__mode--active", ab);
+  els.modeSame.setAttribute("aria-pressed", String(!ab));
+  els.modeAB.setAttribute("aria-pressed", String(ab));
+  els.daysLabelA.hidden = !ab;
+  els.daysLabelB.hidden = !ab;
+  els.daysPickerB.hidden = !ab;
+  paintThisWeek_();
+  updateWeekPanel_();
+}
+
+/** Whichever week it is right now, from the client's saved start: "A", "B" or "" (not A/B, or not known). */
+function currentWeekLabel_() {
+  if (pendingThisWeek_) return pendingThisWeek_;
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Australia/Sydney" });
+  return (clientSchedule_ && WorkoutSchedule.weekOn(clientSchedule_, today)) || "";
+}
+
+function paintThisWeek_() {
+  const show = scheduleMode_ === "ab" || (clientSchedule_ && clientSchedule_.ab);
+  els.thisWeekRow.hidden = !show;
+  const w = currentWeekLabel_() || (show ? "A" : "");
+  els.thisWeekText.textContent = clientSchedule_ && clientSchedule_.ab && !pendingThisWeek_ ? `This week is week ${w}. Wrong way round? Tap the other one.` : "Which week is this week?";
+  els.thisWeekA.classList.toggle("builder__mode--active", w === "A");
+  els.thisWeekB.classList.toggle("builder__mode--active", w === "B");
+  els.thisWeekA.setAttribute("aria-pressed", String(w === "A"));
+  els.thisWeekB.setAttribute("aria-pressed", String(w === "B"));
+}
+
+/** Loads a saved workout's schedule into the editor (or clears it for a new one). */
+function showScheduleFor_(workout) {
+  const a = (workout && workout.days) || [];
+  const b = (workout && workout.daysB) || [];
+  setSelectedDays(a);
+  setPickedDays_(els.daysPickerB, b);
+  // A workout that runs different days in the two weeks shows both pickers; one that runs the same both weeks stays "same".
+  const differs = !!(workout && clientSchedule_ && clientSchedule_.ab) && (a.length !== b.length || a.some((d) => b.indexOf(d) < 0));
+  setScheduleMode_(differs ? "ab" : "same");
+}
+
+async function setWeekNow_(week) {
+  if (!clientSchedule_ || !clientSchedule_.ab) {
+    pendingThisWeek_ = week; // not A/B yet: it goes up with the first A/B save
+    paintThisWeek_();
+    return;
+  }
+  const pin = currentPin();
+  if (!pin) {
+    els.pinRow.hidden = false;
+    showError("Enter your PIN to change which week it is.");
+    return;
+  }
+  try {
+    const res = await fetch(APPS_SCRIPT_URL, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify({ action: "setProgramWeek", pin, clientSlug: els.clientSelect.value, thisWeek: week }),
+    });
+    const result = await res.json();
+    if (result.status === "unauthorized") return handleUnauthorized_();
+    if (result.status !== "success") return showError(result.message || "Couldn't change the week.");
+    rememberPin_(pin);
+    clientSchedule_.anchor = result.weekAStart;
+    // Keep the page's copy of the sheet in step, so the next load of this client still agrees.
+    await editWorkoutRowsCopy_(({ rows, col }) => {
+      if (col.weekAStart < 0) return;
+      rows.forEach((r) => {
+        if (String(r[col.client] || "").trim().toLowerCase() === els.clientSelect.value) r[col.weekAStart] = result.weekAStart;
+      });
+    });
+    els.error.hidden = true;
+    paintThisWeek_();
+  } catch (err) {
+    showError("Couldn't reach the server. Check your connection and try again.");
+  }
+}
+
+els.modeSame.addEventListener("click", () => setScheduleMode_("same"));
+els.modeAB.addEventListener("click", () => {
+  if (scheduleMode_ !== "ab" && !getSelectedDaysB().length && !(clientSchedule_ && clientSchedule_.ab)) setPickedDays_(els.daysPickerB, getSelectedDays());
+  setScheduleMode_("ab");
+});
+els.thisWeekA.addEventListener("click", () => setWeekNow_("A"));
+els.thisWeekB.addEventListener("click", () => setWeekNow_("B"));
 
 async function loadClientList() {
   try {
@@ -1612,10 +1736,13 @@ async function exerciseCategoryFor_(name) {
 /** Loads every workout name this client already has, grouped into { lowercaseName: { name, exercises } }. */
 async function loadClientWorkouts(clientSlug) {
   clientWorkouts = {};
+  clientSchedule_ = null;
+  pendingThisWeek_ = "";
   if (!clientSlug) return;
 
   try {
     const { rows, col } = await fetchWorkoutExercises();
+    clientSchedule_ = WorkoutSchedule.fromRows(rows, col, clientSlug);
     const clientRows = await Promise.all(
       rows
         .filter((r) => String(r[col.client] || "").trim().toLowerCase() === clientSlug)
@@ -1661,6 +1788,8 @@ async function loadClientWorkouts(clientSlug) {
     }
     for (const key of Object.keys(clientWorkouts)) {
       clientWorkouts[key].exercises.sort((a, b) => a.order - b.order);
+      const scheduled = clientSchedule_.workouts.find((w) => w.name.toLowerCase() === key);
+      clientWorkouts[key].daysB = scheduled ? scheduled.daysB : [];
     }
   } catch (err) {
     // Couldn't check for existing workouts — fine, builder just starts blank.
@@ -1692,15 +1821,21 @@ function removeWorkoutFromCopy_({ rows, col }, clientSlug, workoutName) {
 }
 
 /** In the page's copy: what handleAssignWorkout_ does in Code.gs. Cells are text, as parseCSV gives them. */
-function saveWorkoutToCopy_(copy, clientSlug, workoutName, exercises, days, workoutNote) {
+function saveWorkoutToCopy_(copy, clientSlug, workoutName, exercises, days, workoutNote, daysB, thisWeek) {
   const { rows, col } = copy;
 
   // Saving adds these columns to the sheet if they're missing, so a tab read
   // before that has no place for them yet (Superset Rest, for one).
   let width = Math.max(0, ...rows.map((r) => r.length), ...Object.values(col).map((c) => c + 1));
-  for (const key of ["notes", "workoutNotes", "superset", "supersetRest", "dropSets", "blockType", "workSeconds", "restSeconds", "combos", "runBy", "easierOption"]) {
+  for (const key of ["notes", "workoutNotes", "superset", "supersetRest", "dropSets", "blockType", "workSeconds", "restSeconds", "combos", "runBy", "easierOption", "daysB", "weekAStart"]) {
     if (col[key] < 0) col[key] = width++;
   }
+
+  // A/B weeks, as handleAssignWorkout_ does it: a client who already has any Days B stays A/B; a workout saved with its own B days makes them A/B.
+  const mine = (r) => String(r[col.client] || "").trim().toLowerCase() === clientSlug;
+  const clientIsAB = rows.some((r) => mine(r) && String(r[col.daysB] || "").trim());
+  const goesAB = Array.isArray(daysB) || clientIsAB;
+  const daysBText = !goesAB ? "" : (Array.isArray(daysB) ? daysB : days).join(",") || "none";
 
   // A resave keeps its place in the order, a new workout goes on the end.
   let existingOrder = null;
@@ -1731,6 +1866,7 @@ function saveWorkoutToCopy_(copy, clientSlug, workoutName, exercises, days, work
     put(col.sets, ex.sets);
     put(col.reps, ex.reps);
     put(col.days, days.join(","));
+    put(col.daysB, daysBText);
     put(col.workoutOrder, workoutOrder);
     put(col.notes, ex.note);
     put(col.workoutNotes, workoutNote);
@@ -1747,6 +1883,29 @@ function saveWorkoutToCopy_(copy, clientSlug, workoutName, exercises, days, work
     }
     rows.push(row);
   });
+
+  if (goesAB && !clientIsAB) {
+    // Their other workouts had no Days B: they run the same days in both weeks until edited.
+    rows.forEach((r) => {
+      if (!mine(r) || String(r[col.workoutName] || "").trim() === workoutName || String(r[col.daysB] || "").trim()) return;
+      r[col.daysB] = String(r[col.days] || "").trim() || "none";
+    });
+  }
+  if (goesAB) {
+    const saved = (rows.find((r) => mine(r) && /^\d{4}-\d{2}-\d{2}/.test(String(r[col.weekAStart] || "").trim())) || [])[col.weekAStart];
+    const anchor = thisWeek ? weekAStartFor_(thisWeek) : String(saved || "").trim().slice(0, 10) || weekAStartFor_("A");
+    rows.forEach((r) => {
+      if (mine(r)) r[col.weekAStart] = anchor;
+    });
+  }
+}
+
+/** The Monday to store so that this week (in Sydney) is an A week or a B week; the same as weekAStartFor_ in Code.gs. */
+function weekAStartFor_(thisWeek) {
+  const [y, m, d] = new Date().toLocaleDateString("en-CA", { timeZone: "Australia/Sydney" }).split("-").map(Number);
+  const t = Date.UTC(y, m - 1, d);
+  const monday = t - ((new Date(t).getUTCDay() + 6) % 7) * 86400000 - (thisWeek === "B" ? 7 * 86400000 : 0);
+  return new Date(monday).toISOString().slice(0, 10);
 }
 
 /** In the page's copy: what handleReorderWorkouts_ does in Code.gs. */
@@ -1953,12 +2112,12 @@ function loadNamedWorkoutIntoRows(workoutName) {
         addRow(exercise);
       }
     });
-    setSelectedDays(workout.days);
+    showScheduleFor_(workout);
     setWorkoutNote(workout.note);
     els.deleteButton.hidden = false;
   } else {
     addRow();
-    setSelectedDays([]);
+    showScheduleFor_(null);
     setWorkoutNote("");
     els.deleteButton.hidden = true;
   }
@@ -1972,11 +2131,11 @@ els.clientSelect.addEventListener("change", async () => {
   updateRenameHint_();
   els.workoutNameInput.value = "";
   clearRows();
-  setSelectedDays([]);
   setWorkoutNote("");
   els.deleteButton.hidden = true;
   els.chips.innerHTML = "";
   await loadClientWorkouts(els.clientSelect.value);
+  showScheduleFor_(null);
   renderChipsAndOptions();
   addRow();
 });
@@ -2135,6 +2294,8 @@ els.saveButton.addEventListener("click", async () => {
   }
 
   const days = getSelectedDays();
+  const daysB = scheduleMode_ === "ab" ? getSelectedDaysB() : null; // null = the same every week
+  const thisWeek = scheduleMode_ === "ab" || (clientSchedule_ && clientSchedule_.ab) ? pendingThisWeek_ : "";
   const workoutNote = workoutNoteValue();
   const hasNotes = Boolean(workoutNote) || exercises.some((ex) => ex.note);
   const hasCustomRest = exercises.some((ex) => ex.supersetRest && ex.supersetRest !== SUPERSET_REST_DEFAULT_);
@@ -2151,7 +2312,7 @@ els.saveButton.addEventListener("click", async () => {
     const res = await fetch(APPS_SCRIPT_URL, {
       method: "POST",
       headers: { "Content-Type": "text/plain;charset=utf-8" }, // avoids a CORS preflight
-      body: JSON.stringify({ action: "assignWorkout", pin, clientSlug, workoutName, exercises, days, workoutNote }),
+      body: JSON.stringify({ action: "assignWorkout", pin, clientSlug, workoutName, exercises, days, daysB, thisWeek, workoutNote }),
     });
     result = await res.json();
   } catch (err) {
@@ -2182,7 +2343,7 @@ els.saveButton.addEventListener("click", async () => {
   els.saveButton.disabled = false;
   updateRenameHint_();
   els.deleteButton.hidden = false;
-  await editWorkoutRowsCopy_((copy) => saveWorkoutToCopy_(copy, clientSlug, workoutName, exercises, days, workoutNote));
+  await editWorkoutRowsCopy_((copy) => saveWorkoutToCopy_(copy, clientSlug, workoutName, exercises, days, workoutNote, daysB, thisWeek));
   if (renameFrom) {
     const renamed = await finishRename_(clientSlug, renameFrom, workoutName, pin);
     if (renamed.error) showError(renamed.error);
@@ -2210,6 +2371,8 @@ els.saveButton.addEventListener("click", async () => {
     showError("Saved the workout, but the superset rest times were NOT stored, so clients will get 90s — the Apps Script on Google is out of date. Paste the new Code.gs, deploy a new version, then Save again.");
   } else if ((exercises.some((ex) => ex.dropSets) || exercises.some((ex) => ex.hideFromProgress)) && !result.progressFlagSupported) {
     showError("Saved the workout, but the drop sets and the Strength Progress setting were NOT stored — the Apps Script on Google is out of date. Paste the new Code.gs, deploy a new version, then Save again.");
+  } else if ((Array.isArray(daysB) || (clientSchedule_ && clientSchedule_.ab)) && !result.abWeeksSupported) {
+    showError("Saved the workout, but its B-week days were NOT stored (the Apps Script on Google is out of date). Paste the new Code.gs, deploy a new version, then Save again.");
   } else if (hasBoxing && !result.boxingSupported) {
     showError("Saved the workout, but the boxing block's rounds/work/rest/combos were NOT stored — the Apps Script on Google is out of date. Paste the new Code.gs, deploy a new version, then Save again.");
   }

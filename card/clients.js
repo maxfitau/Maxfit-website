@@ -80,6 +80,8 @@
   async function loadWorkouts(slug) {
     const { rows, col } = await fetchWorkoutExercises();
     const groups = new Map();
+    const schedule = WorkoutSchedule.fromRows(rows, col, slug);
+    const scheduledNames = WorkoutSchedule.scheduledOn(schedule, WorkoutSchedule.today());
     for (const r of rows) {
       if (String(r[col.client] || "").trim().toLowerCase() !== slug) continue;
       if (!(r[col.exercise] || "").trim() || parseSessions(r[col.sets], 0) <= 0) continue;
@@ -88,12 +90,10 @@
       const g = groups.get(name);
       g.count++;
       if (!Number.isFinite(g.order) && col.workoutOrder >= 0) g.order = Number(r[col.workoutOrder]);
-      if (col.days >= 0) String(r[col.days] || "").split(",").map((d) => d.trim()).filter(Boolean).forEach((d) => g.days.add(d));
     }
     const UNORDERED = Number.MAX_SAFE_INTEGER;
     const list = Array.from(groups.values()).sort((a, b) => (Number.isFinite(a.order) ? a.order : UNORDERED) - (Number.isFinite(b.order) ? b.order : UNORDERED));
-    const today = DAY_ABBR[new Date().getDay()];
-    const scheduled = list.filter((g) => g.days.has(today));
+    const scheduled = list.filter((g) => scheduledNames.includes(g.name));
     const todayGroup = scheduled.length === 1 ? scheduled[0] : null;
     if (todayGroup) { list.splice(list.indexOf(todayGroup), 1); list.unshift(todayGroup); }
     return { list, todayName: todayGroup ? todayGroup.name : "" };
