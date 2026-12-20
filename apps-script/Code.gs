@@ -36,7 +36,7 @@ const GYM_ALWAYS_ = ["Home", "Park / outdoors"]; // always offered by the app; n
 // Changes whenever this file does, and is shown when you open the deployed
 // URL in a browser (see doGet) — the quick way to tell whether a redeploy
 // actually took, instead of guessing from behaviour.
-const BACKEND_VERSION = "2026-12-19a";
+const BACKEND_VERSION = "2026-12-20a";
 
 function getSheetByGid_(gid) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -784,6 +784,12 @@ function doPost(e) {
   }
 
   const action = payload.action || "checkin";
+  // Training lives on Supabase once Max flips the switch (stage 1, 2026-12-20): a page
+  // that still posts here (an old copy, a phone that hasn't refreshed) is passed along,
+  // so nothing gets written to the old tabs by mistake.
+  if (SUPABASE_TRAINING_ACTIONS_.indexOf(action) >= 0 && trainingOnSupabase_()) {
+    return ContentService.createTextOutput(supabasePost_(payload)).setMimeType(ContentService.MimeType.JSON);
+  }
   if (action === "signup") {
     return withLock_(() => handleSignup_(payload));
   }
@@ -5974,6 +5980,7 @@ function setRollupArchiveSheet_(header) {
 
 /** The weekly job (and safe to run by hand): rolls up sets older than 3 months. */
 function rollUpOldSets() {
+  if (trainingOnSupabase_()) return supabaseAdmin_("rollUpOldSets"); // the sets live on Supabase now
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
@@ -5993,6 +6000,7 @@ function rollUpOldSets() {
 
 /** Run from the editor to see what the next roll-up would do. Changes nothing. */
 function previewSetRollup() {
+  if (trainingOnSupabase_()) return supabaseAdmin_("previewSetRollup");
   const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(LOGGED_SETS_SHEET_NAME);
   const s = rollUpOldSets_(sheet, setRollupArchiveSheet_, Utilities.formatDate(new Date(), TIMEZONE, "yyyy-MM-dd"), true);
   const msg = "Preview: " + s.archivedRows + " sets older than " + s.cutoff + " would become " + s.rolledGroups + " best-set rows (" + s.rowsBefore + " rows now, " + s.rowsAfter + " after).";
@@ -6238,4 +6246,80 @@ function seedMixItUp() {
   if (out.length) sheet.getRange(sheet.getLastRow() + 1, 1, out.length, header.length).setValues(out);
   seedExerciseMuscleData();
   Logger.log("Mix It Up: added " + added + " workout(s); " + (mixItUpWorkouts_().length - added) + " already there.");
+}
+
+// ---------------------------------------------------------------------------
+// Supabase, stage 1: training (2026-12-20). See supabase/README.md.
+//
+// The training tabs (Exercises, Workout Exercises, Logged Sets and its
+// archive, Gyms, Mix It Up) move to the "maxfit" schema of the BinBright
+// Supabase project, where the maxfit-api Edge Function runs this same file.
+// Three Script Properties (Project Settings > Script Properties):
+//   MAXFIT_SUPABASE_URL           https://<project-ref>.supabase.co/functions/v1/maxfit-api
+//   MAXFIT_IMPORT_SECRET          the same long random string saved on Supabase
+//   MAXFIT_TRAINING_ON_SUPABASE   "yes" once the copy is done: training actions and the
+//                                 weekly roll-up then go to Supabase, not these tabs
+// Inside the Edge Function none of these are set, so it does the work itself.
+// ---------------------------------------------------------------------------
+
+const SUPABASE_TRAINING_ACTIONS_ = ["assignWorkout", "addExercise", "setProgramWeek", "reorderWorkouts", "deleteWorkout", "saveWorkoutSession", "addGym"];
+const SUPABASE_TRAINING_TABS_ = [EXERCISES_SHEET_NAME, WORKOUT_EXERCISES_SHEET_NAME, LOGGED_SETS_SHEET_NAME, "Logged Sets Archive", GYMS_SHEET_NAME, "Mix It Up"];
+
+function trainingOnSupabase_() {
+  const props = PropertiesService.getScriptProperties();
+  return String(props.getProperty("MAXFIT_TRAINING_ON_SUPABASE") || "").trim().toLowerCase() === "yes" && !!props.getProperty("MAXFIT_SUPABASE_URL");
+}
+
+function supabaseUrl_() {
+  const url = String(PropertiesService.getScriptProperties().getProperty("MAXFIT_SUPABASE_URL") || "").trim();
+  if (!/^https:\/\/[a-z0-9-]+\.supabase\.co\/functions\/v1\/maxfit-api$/.test(url)) {
+    throw new Error("Set the MAXFIT_SUPABASE_URL script property to https://<project-ref>.supabase.co/functions/v1/maxfit-api first.");
+  }
+  return url;
+}
+
+/** Posts to the maxfit-api Edge Function and returns its reply text. */
+function supabasePost_(payload) {
+  const res = UrlFetchApp.fetch(supabaseUrl_(), {
+    method: "post",
+    contentType: "text/plain",
+    payload: JSON.stringify(payload),
+    muteHttpExceptions: true,
+  });
+  if (res.getResponseCode() !== 200) {
+    return JSON.stringify({ status: "error", message: "Couldn't reach the MaxFit server. Try again." });
+  }
+  return res.getContentText();
+}
+
+function supabaseAdmin_(action, extra) {
+  const secret = String(PropertiesService.getScriptProperties().getProperty("MAXFIT_IMPORT_SECRET") || "");
+  if (secret.length < 16) throw new Error("Set the MAXFIT_IMPORT_SECRET script property first (the same value as on Supabase).");
+  const reply = JSON.parse(supabasePost_(Object.assign({ action: action, secret: secret }, extra || {})));
+  if (reply.status !== "success") throw new Error("Supabase said: " + (reply.message || reply.status));
+  if (reply.message) Logger.log(reply.message);
+  return reply.message || reply;
+}
+
+/**
+ * Run by hand from the editor (pick it in the toolbar, then Run): copies every
+ * training tab to Supabase, replacing what's there. Safe to run again; the
+ * last run wins. Run it right before setting MAXFIT_TRAINING_ON_SUPABASE to
+ * "yes", so nothing logged in between is left behind. Changes nothing here.
+ */
+function copyTrainingToSupabase() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const enc = function (v) { return v instanceof Date ? { $d: v.getTime() } : v; };
+  const tabs = [];
+  SUPABASE_TRAINING_TABS_.forEach(function (name) {
+    const sheet = ss.getSheetByName(name);
+    if (!sheet || sheet.getLastRow() < 1) return; // a tab that isn't here yet isn't copied; Supabase makes it when it's first needed
+    const values = sheet.getRange(1, 1, sheet.getLastRow(), Math.max(1, sheet.getLastColumn())).getValues();
+    tabs.push({ name: name, headers: values[0].map(String), rows: values.slice(1).map(function (r) { return r.map(enc); }) });
+  });
+  const reply = supabaseAdmin_("importTabs", { tabs: tabs });
+  const counts = reply.counts || {};
+  const msg = "Copied to Supabase: " + Object.keys(counts).map(function (k) { return k + " " + counts[k] + " rows"; }).join(", ") + ".";
+  Logger.log(msg);
+  return msg;
 }

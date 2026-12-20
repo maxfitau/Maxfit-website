@@ -1,0 +1,9 @@
+# Only what MaxFit's Edge Function needs. The database lives in the BinBright
+# Supabase project; its tables are made by migrations/*.sql, pasted into the
+# SQL editor by hand (not `supabase db push`, which would mix MaxFit's
+# migration history into BinBright's). See README.md.
+project_id = "maxfit"
+
+[functions.maxfit-api]
+# The pages call it without a Supabase login, as they called Apps Script.
+verify_jwt = false

@@ -1641,7 +1641,7 @@ async function setWeekNow_(week) {
     return;
   }
   try {
-    const res = await fetch(APPS_SCRIPT_URL, {
+    const res = await fetch(maxfitApiUrl(), {
       method: "POST",
       headers: { "Content-Type": "text/plain;charset=utf-8" },
       body: JSON.stringify({ action: "setProgramWeek", pin, clientSlug: els.clientSelect.value, thisWeek: week }),
@@ -2022,7 +2022,7 @@ async function persistChipOrder_() {
 
   let result;
   try {
-    const res = await fetch(APPS_SCRIPT_URL, {
+    const res = await fetch(maxfitApiUrl(), {
       method: "POST",
       headers: { "Content-Type": "text/plain;charset=utf-8" },
       body: JSON.stringify({ action: "reorderWorkouts", pin, clientSlug, order }),
@@ -2198,7 +2198,7 @@ async function finishRename_(clientSlug, oldName, newName, pin) {
   placed.splice(at < 0 ? placed.length : Math.min(at, placed.length), 0, newName);
 
   const post = async (body) => {
-    const res = await fetch(APPS_SCRIPT_URL, {
+    const res = await fetch(maxfitApiUrl(), {
       method: "POST",
       headers: { "Content-Type": "text/plain;charset=utf-8" },
       body: JSON.stringify({ pin, clientSlug, ...body }),
@@ -2309,7 +2309,7 @@ els.saveButton.addEventListener("click", async () => {
 
   let result;
   try {
-    const res = await fetch(APPS_SCRIPT_URL, {
+    const res = await fetch(maxfitApiUrl(), {
       method: "POST",
       headers: { "Content-Type": "text/plain;charset=utf-8" }, // avoids a CORS preflight
       body: JSON.stringify({ action: "assignWorkout", pin, clientSlug, workoutName, exercises, days, daysB, thisWeek, workoutNote }),
@@ -2392,7 +2392,7 @@ els.deleteButton.addEventListener("click", async () => {
 
   let result;
   try {
-    const res = await fetch(APPS_SCRIPT_URL, {
+    const res = await fetch(maxfitApiUrl(), {
       method: "POST",
       headers: { "Content-Type": "text/plain;charset=utf-8" },
       body: JSON.stringify({ action: "deleteWorkout", pin, clientSlug, workoutName }),

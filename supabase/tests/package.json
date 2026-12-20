@@ -1,0 +1,11 @@
+{
+  "name": "maxfit-supabase-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node run.mjs"
+  },
+  "dependencies": {
+    "postgres": "3.4.5"
+  }
+}

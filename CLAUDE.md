@@ -8,6 +8,18 @@ Max French runs MaxFit, a personal-training business in Inner West Sydney with *
 - **Ask Max first** before touching the marketing site: `index.html`, `styles.css`, `script.js` (and the other root-level pages: `join.*`, `checkin.*`).
 - Don't touch `workout/` or `grocery/` unless Max asks.
 
+## Supabase, stage 1: training (built 2026-12-20 on branch `supabase-stage1-training`, Code.gs `2026-12-20a`, Macros.gs `2026-12-20a`, not live until Max runs `supabase/README.md`)
+
+Max asked to move MaxFit off Google Sheets onto Supabase, inside his **BinBright** Supabase project (free plan, two projects: firsthome and BinBright), because firsthome on Supabase feels much faster. Planned in three stages: **1 training** (done here), **2 clients and bookings** (Sessions Remaining, attendance, leads, bookings, Stripe, Calendar, email), **3 Fuel** (Macros.gs and the AI). Everything not yet moved still runs on Google unchanged.
+
+- **Where:** schema `maxfit` (one table per training tab, plus `maxfit.tabs` for header order; values that don't fit a column live in each row's `extra` JSON). `anon`/`authenticated` have no access and RLS is on with no policies, so BinBright's users can't reach it. The schema is not exposed to the API and doesn't need to be.
+- **Edge Function `supabase/functions/maxfit-api`:** runs the real `apps-script/Code.gs` on `demo/gas-fake.js`, loaded from and saved back to Postgres (advisory lock = the old script lock). Only the 7 training actions (`assignWorkout`, `addExercise`, `setProgramWeek`, `reorderWorkouts`, `deleteWorkout`, `saveWorkoutSession`, `addGym`), plus GET `?tab=` reads (the same CSV the gviz export gave), plus `importTabs` / `rollUpOldSets` behind `MAXFIT_IMPORT_SECRET`.
+- **When you change `apps-script/Code.gs` or `demo/gas-fake.js`:** run `node supabase/build-gas.mjs` (regenerates `gas.generated.js`) and include "deploy the function again" in Max's steps. `supabase/tests/run.mjs` (local Postgres only) fails if the bundle is stale.
+- **Front end:** `card/sheet.js` `MAXFIT_API_URL` is the switch (placeholder = still Google). Training reads and `maxfitApiUrl()` posts go there; everything else still uses the Apps Script URLs. `demo/demo-mode.js` answers the Supabase URL too.
+- **Apps Script:** `copyTrainingToSupabase()` (manual, one-off, re-runnable); Script Property `MAXFIT_TRAINING_ON_SUPABASE = yes` makes Code.gs forward training actions and the weekly roll-up to Supabase. Macros.gs `crmTab_()` reads training tabs from Supabase when its `MAXFIT_SUPABASE_URL` is set.
+- **After the move,** Max edits exercises, gyms and Mix It Up in Supabase's Table Editor (schema `maxfit`), not the sheet.
+- **Tested** (local Postgres 16 + Deno): 220 checks, every training action compared row-for-row against Code.gs on the in-memory demo sheet, plus the copy, the hand-off switch, sheet.js reading through the function, the roll-up and 12 parallel saves. **Not tested:** the real Supabase project, a real phone, the real sheet's data.
+
 ## MaxFit 2.0 redesign (built 2026-12-10 on branch `maxfit-2`, Code.gs `2026-12-10b`, merged into `main` 2026-12-11, not pushed)
 
 Max's brief: a complete UI overhaul from two reference mockups ("Performance × Precision"). **Where this section disagrees with older ones about looks, this one wins.** Data, saving, permissions and Fuel's scope-of-practice rules are unchanged.
