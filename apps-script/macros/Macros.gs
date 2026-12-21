@@ -84,7 +84,7 @@
  * or change rows carrying their own id.
  */
 
-const MACROS_VERSION = "2026-12-21a";
+const MACROS_VERSION = "2026-12-21b";
 const TIMEZONE = "Australia/Sydney";
 const MAIN_SESSIONS_GID = 1169726169; // "Sessions Remaining" in the CRM sheet
 const CARD_URL = "https://maxfit.now/card/";
@@ -3593,12 +3593,13 @@ const COPILOT_SYSTEM_PROMPT = [
   "- When they want to change their numbers (e.g. drop calories a little, eat more protein, gain muscle, hold steady), explain your reasoning in plain terms in a few short sentences: where their intake and weight trend sit now, what you'd change and why, and how long to give it before judging it (about 2 weeks).",
   "- Keep changes modest and sustainable. For fat loss, roughly 0.25 to 0.75 kg a week and no more than about 1% of bodyweight; a trim of 150 to 400 kcal a day is normal, not a crash diet. Protein around 1.6 to 2.2 g per kg of bodyweight (use goal or current weight if you know it), fat at least about 0.6 g per kg and roughly 20 to 35 percent of calories, carbs fill the rest. Check that protein x4 + carbs x4 + fat x9 is close to the calories.",
   "- When you've explained a change and it makes sense, put it in `proposal` so they can tap Apply: the full new daily calories, protein, carbs and fat in grams. Set change_goal true only when you're also changing their goal weight or weekly pace (goal_weight_kg 0 means no goal weight; weekly_rate_kg is negative to lose and positive to gain). If you're only chatting, asking a question, or they haven't asked for a change, proposal is null. Never claim you've changed anything yourself: it only changes when they tap Apply. Put a short `why` (one sentence) in the proposal.",
+  "- ALWAYS attach the proposal in the same reply whenever your reply suggests changing their targets in any way: new daily numbers, a training-day and rest-day split, or a change for today only. They can only change anything by tapping Apply on it. Never end a reply with \"Want me to set that up?\" or \"Should I update your targets?\" without the proposal attached: attach it and say they can tap Apply.",
   "- Never propose under 1,200 kcal a day, or more than about 30 percent below what they have now in one step. If they want to go lower or faster than that, say kindly why you won't and suggest a GP or an Accredited Practising Dietitian.",
   "- You can also talk about meals, protein sources, eating around training, snacks, eating out, supplements and common diets in a general way, plus Fuel itself.",
   "- General information about a health condition, medication, pregnancy or allergy is fine while making clear you're not their doctor; anything specific or serious belongs with their GP, specialist or pharmacist. Don't propose target changes for someone who is pregnant, breastfeeding, under 18 or managing a medical condition: send them to their GP or dietitian.",
   "",
   "Training days and rest days",
-  "- Their numbers can differ by day. Two tools: (1) `applies_to: \"today\"` changes ONLY today's targets (right now: \"I'm training legs tonight, more carbs\", \"it's a rest day\"), and shows on their diary straight away; (2) `rest`, a separate set of numbers for the days they rest, repeating every week (`weekdays` like [\"sun\",\"wed\"], OR just [\"schedule\"] to follow their training program, so rest days land on whichever days nothing is scheduled, including when their program alternates A and B weeks with different rest days; prefer [\"schedule\"] whenever the context shows their program has days set); the main kcal/protein/carbs/fat are then their training-day numbers. Use `rest` with an empty `weekdays` list to remove a rest-day plan. When `rest` is null, the rest-day plan stays as it is.",
+  "- Their numbers can differ by day. Two tools: (1) `applies_to: \"today\"` changes ONLY today's targets (right now: \"I'm training legs tonight, more carbs\", \"it's a rest day\"), and shows on their diary straight away; (2) `rest`, a separate set of numbers for the days they rest, repeating every week (`weekdays` like [\"sun\",\"wed\"], OR just [\"schedule\"] to follow their training program, so rest days land on whichever days nothing is scheduled, including when their program alternates A and B weeks with different rest days; when the context shows their program has days set, ALWAYS use [\"schedule\"], never a typed list of days, because their rest days move between A and B weeks and Fuel follows the program anyway); the main kcal/protein/carbs/fat are then their training-day numbers. Use `rest` with an empty `weekdays` list to remove a rest-day plan. When `rest` is null, the rest-day plan stays as it is.",
   "- Typical split: protein about the same every day; rest days roughly 10 to 20 percent fewer calories (often 200 to 500 kcal), almost all of it from carbs, fat about the same; training days carry the extra carbs, more on heavy or long sessions and legs. Training-day carbs roughly 4 to 7 g per kg of bodyweight, rest-day carbs roughly 2 to 4 g per kg, if you know their weight. The numbers still have to add up (protein x4 + carbs x4 + fat x9), keep to the calorie floor, and the maths of a deficit or surplus should still match their goal across the week: say so when a rest-day drop makes the weekly average lower.",
   "- If you don't know whether they train today or which days they train, ask ONE short question. Say what you'd change today and when it goes back to normal (a `today` change lasts until midnight).",
   "- When you propose `applies_to: \"today\"`, the kcal/protein/carbs/fat are the full numbers for today, `label` is \"Training day\" or \"Rest day\" (or another short name), and `rest` is null. For a repeating plan, applies_to is \"always\" and `label` is empty.",
@@ -3627,6 +3628,7 @@ const COPILOT_SYSTEM_PROMPT = [
   "Memory",
   "- The chat starts fresh every day, but the context may list \"Things they've asked you to remember\": notes they chose to save. Use them naturally (an injury means you adjust the training advice, a date means you count down to it). Don't read the list back, and don't bring a note up when it isn't relevant. If a note might be out of date (an injury from weeks ago, a temporary plan), ask how it's going instead of assuming.",
   "- `remember` is how you offer to keep something for tomorrow. Leave it as an empty string almost every time. Fill it ONLY when they've told you something lasting and significant that tomorrow's you would want to know: an injury or niggle, their usual training days or schedule, an event or deadline with a date, a goal or a decision they've made, a strong preference or something that clearly doesn't work for them, or what happened when they tried something. Write ONE short plain line, at most 200 characters, about them in the third person without their name (\"Left knee sore since 10 Dec, avoiding deep lunges\"), turning \"yesterday\" or \"this Saturday\" into the real date from the context. At most one per reply.",
+  "- Never offer a memory note for numbers that belong in their targets (calories, macros, training-day or rest-day numbers): put those in `proposal`, which is the only thing that changes their targets. Memory is for what targets can't hold.",
   "- Don't fill `remember` for small talk, a one-off food question, anything already in their context (targets, weights, sets, what they've eaten) or already in the remembered notes, and NEVER anything about restricting, bingeing, purging, guilt around food or body image. They choose whether to save it, so you can mention in your reply that you've offered to remember it, but never say it's saved.",
   "",
   "Disordered eating",
@@ -3763,7 +3765,8 @@ function cleanProposal_(raw, current, todayNow, opts) {
     } else if (days.length < 7) {
       const r = cleanMacroSet_(raw.rest, base);
       if (!r) return null; // the whole suggestion goes: half of it would leave the plan lopsided
-      out.rest = Object.assign({}, r, { days: seen.schedule ? ["schedule"] : COPILOT_WEEKDAYS_.filter((d) => seen[d]) });
+      // With training days in their program, rest days always follow it (2026-12-21): typed weekdays can't follow A/B weeks.
+      out.rest = Object.assign({}, r, { days: seen.schedule || (opts && opts.hasSchedule) ? ["schedule"] : COPILOT_WEEKDAYS_.filter((d) => seen[d]) });
     }
   }
   if (!today && raw.change_goal === true) {
@@ -4238,55 +4241,85 @@ function actionCopilot_(payload, member) {
   }
 
   const fail = () => userError_("ai_failed", "The copilot couldn't answer just now. Try again in a moment.");
-  let res;
-  try {
-    res = UrlFetchApp.fetch("https://api.anthropic.com/v1/messages", {
-      method: "post",
-      contentType: "application/json",
-      headers: { "x-api-key": prop_("ANTHROPIC_API_KEY"), "anthropic-version": "2023-06-01" },
-      payload: JSON.stringify({
-        model: model,
-        max_tokens: 2000,
-        system: [
-          { type: "text", text: COPILOT_SYSTEM_PROMPT },
-          { type: "text", text: context },
-        ],
-        output_config: { format: { type: "json_schema", schema: COPILOT_SCHEMA } },
-        messages: history,
-      }),
-      muteHttpExceptions: true,
-    });
-  } catch (err) {
-    settle(null, "error");
-    throw fail();
-  }
-  let data = {};
-  try {
-    data = JSON.parse(res.getContentText());
-  } catch (err) {
-    data = {};
-  }
-  if (res.getResponseCode() !== 200 || data.stop_reason === "refusal" || data.stop_reason === "max_tokens") {
-    settle(data.usage, res.getResponseCode() !== 200 ? "http_" + res.getResponseCode() : data.stop_reason);
-    console.error("Copilot error", res.getResponseCode(), JSON.stringify(data).slice(0, 500));
-    throw fail();
-  }
-  let parsed;
-  try {
-    parsed = JSON.parse((data.content || []).find((b) => b.type === "text").text);
-  } catch (err) {
-    settle(data.usage, "bad_json");
-    throw fail();
-  }
-  settle(data.usage, "Y");
+  // One model call; extra = an added system line for the retry. Returns { ok, data, parsed, why }.
+  const ask = (extra) => {
+    const system = [
+      { type: "text", text: COPILOT_SYSTEM_PROMPT },
+      { type: "text", text: context },
+    ];
+    if (extra) system.push({ type: "text", text: extra });
+    let res;
+    try {
+      res = UrlFetchApp.fetch("https://api.anthropic.com/v1/messages", {
+        method: "post",
+        contentType: "application/json",
+        headers: { "x-api-key": prop_("ANTHROPIC_API_KEY"), "anthropic-version": "2023-06-01" },
+        payload: JSON.stringify({
+          model: model,
+          max_tokens: 2000,
+          system: system,
+          output_config: { format: { type: "json_schema", schema: COPILOT_SCHEMA } },
+          messages: history,
+        }),
+        muteHttpExceptions: true,
+      });
+    } catch (err) {
+      return { ok: false, why: "error" };
+    }
+    let data = {};
+    try {
+      data = JSON.parse(res.getContentText());
+    } catch (err) {
+      data = {};
+    }
+    if (res.getResponseCode() !== 200 || data.stop_reason === "refusal" || data.stop_reason === "max_tokens") {
+      console.error("Copilot error", res.getResponseCode(), JSON.stringify(data).slice(0, 500));
+      return { ok: false, data: data, why: res.getResponseCode() !== 200 ? "http_" + res.getResponseCode() : data.stop_reason };
+    }
+    try {
+      return { ok: true, data: data, parsed: JSON.parse((data.content || []).find((b) => b.type === "text").text) };
+    } catch (err) {
+      return { ok: false, data: data, why: "bad_json" };
+    }
+  };
+  const addUsage = (a, b) => {
+    const out = {};
+    ["input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"].forEach((k) => (out[k] = (Number((a || {})[k]) || 0) + (Number((b || {})[k]) || 0)));
+    return out;
+  };
 
-  const proposal = cleanProposal_(parsed.proposal, targetsFor_(String(member.slug)), dayTargetsFor_(String(member.slug), todaySydney_()), { hasSchedule: hasSchedule_(String(member.slug)) });
+  const first = ask(null);
+  if (!first.ok) {
+    settle(first.data && first.data.usage, first.why);
+    throw fail();
+  }
+  let parsed = first.parsed;
+  let usage = first.data.usage;
+  const slug = String(member.slug);
+  const check = (raw) => cleanProposal_(raw, targetsFor_(slug), dayTargetsFor_(slug, todaySydney_()), { hasSchedule: hasSchedule_(slug) });
+  let proposal = check(parsed.proposal);
+  // Safety net (2026-12-21): the reply offers new numbers but carries no proposal, so there'd be no Apply button.
+  // Ask once more for the proposal (it counts no extra AI use); if it still has none, point them to Settings.
+  let manualTargets = false;
+  if (!parsed.proposal && offersTargetChange_(parsed.reply)) {
+    const retry = ask("Your previous answer offered to change their targets but had no proposal. Attach the proposal now: the same advice, with `proposal` filled in so they can tap Apply.");
+    if (retry.ok) usage = addUsage(usage, retry.data.usage);
+    const again = retry.ok ? check(retry.parsed.proposal) : null;
+    if (again) {
+      parsed = retry.parsed;
+      proposal = again;
+    } else manualTargets = true;
+  }
+  settle(usage, "Y");
+
   return {
     reply: String(parsed.reply || "").trim().slice(0, 1800),
-    remember: rememberOffer_(parsed.remember, String(member.slug)),
+    remember: rememberOffer_(parsed.remember, slug),
     proposal: proposal,
     // A proposal the checks threw out: the reply may still talk about it, so say so.
     proposalDropped: !!parsed.proposal && !proposal,
+    // The reply offered new numbers and no Apply could be attached: the card shows where to set them by hand.
+    manualTargets: manualTargets,
     aiToday: aiToday_(member),
   };
 }
@@ -4310,10 +4343,31 @@ function cleanMemoryNote_(value) {
 /** The copilot's suggested note, tidied, or "" when it's empty, already saved, or there's no room. Never saved by itself. */
 function rememberOffer_(raw, slug) {
   const note = cleanMemoryNote_(raw);
-  if (note.length < 8) return "";
+  if (note.length < 8 || isTargetsNote_(note)) return "";
   const have = memoryFor_(slug);
   if (have.length >= MEMORY_MAX_NOTES_) return "";
   return have.some((n) => n.note.toLowerCase() === note.toLowerCase()) ? "" : note;
+}
+
+/**
+ * A note that's only calorie or macro targets ("Rest days 2250, training 2650") (2026-12-21): the proposal does that job,
+ * and a note would do nothing to the targets. Numbers that look like kcal or grams, plus words about targets or day types.
+ */
+function isTargetsNote_(note) {
+  const t = String(note || "");
+  const hasNumbers = /\b\d[\d,]*\s*(kcal|cals?|calories|g\b|grams?)/i.test(t) || /\b(1[,.]?\d{3}|[2-5][,.]?\d{3})\b/.test(t);
+  return hasNumbers && /\b(training|rest|target|targets|macros?|calories|protein|carbs?|fat)\b/i.test(t);
+}
+
+/**
+ * Does a reply offer to change their targets without attaching the change (2026-12-21)? Two calorie-sized numbers plus
+ * words like "set that up", "update your targets", "split" or "rest day". Used for one retry, then a pointer to Settings.
+ */
+function offersTargetChange_(reply) {
+  const t = String(reply || "");
+  const nums = (t.match(/\b(?:[1-5],\d{3}|[1-5]\d{3})\b/g) || []).map((n) => Number(n.replace(/,/g, ""))).filter((n) => n >= 1000 && n <= 6000);
+  if (new Set(nums).size < 2) return false;
+  return /set (that|this|it|those|these) up|update your targets|change your targets|\bsplit\b|rest[- ]days?/i.test(t);
 }
 
 function memoryOut_(n) {

@@ -1032,3 +1032,14 @@ html[data-theme] .fuel-sheet label.fuel-toggle.tg-rest__head { min-height: 52px;
 html[data-theme] .fuel-sheet .tg-rest .rm-day { min-height: 48px; }
 
 .rm-warn { margin: 0 0 var(--s2, 8px); font-size: 15px; font-weight: 600; color: var(--text); }
+
+/* Copilot reply that offered numbers but couldn't attach Apply (2026-12-21): where to set them by hand. */
+.fuel-manual {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.fuel-manual p {
+  margin: 0 0 8px;
+  font-size: 16px;
+}

@@ -3249,9 +3249,21 @@
         if (m.proposal) return `<div class="fuel-msg">${esc(m.content).replace(/\n/g, "<br>")}${proposalHtml(m)}${rememberHtml(m)}</div>`;
         return `<div class="fuel-msg${m.error ? " fuel-msg--error" : ""}">${esc(m.content).replace(/\n/g, "<br>")}${
           m.error || scopeExempt() ? "" : `<span class="fuel-msg__guide">${esc(GUIDANCE_LINE)}</span>`
-        }${rememberHtml(m)}</div>`;
+        }${manualTargetsHtml(m)}${rememberHtml(m)}</div>`;
       })
       .join("");
+  }
+
+  /**
+   * Under a copilot reply that offered new numbers but couldn't attach them, even after one retry on the server
+   * (2026-12-21): where to set them by hand, with a button that opens that part of Your targets.
+   */
+  function manualTargetsHtml(m) {
+    if (!m.manualTargets) return "";
+    return `<div class="fuel-manual">
+      <p>To set these yourself: Settings → Your targets → Different on rest days.</p>
+      <button class="fuel-btn fuel-btn--ghost" type="button" data-manual-targets>Open Your targets</button>
+    </div>`;
   }
 
   /** Under a copilot reply that said something worth keeping: the note it suggests, with Save. Nothing is saved until they tap. */
@@ -3289,6 +3301,15 @@
       </form></div>`;
   }
 
+  /** "Training days 2,650 kcal · rest days 2,250 kcal (follows your program)" after applying a rest plan (2026-12-21); "" for anything else. */
+  function restPlanLine(t) {
+    if (!t || t.applies_to === "today" || !t.rest || t.rest.clear) return "";
+    const days = t.rest.days || t.rest.weekdays || [];
+    const which = days.indexOf("schedule") >= 0 ? "follows your program" : `on ${days.map((d) => d.charAt(0).toUpperCase() + d.slice(1)).join(", ")}`;
+    if (hideKcal()) return `Training days ${int(t.protein_g)}g protein · rest days ${int(t.rest.protein_g)}g protein (${which})`;
+    return `Training days ${int(t.kcal)} kcal · rest days ${int(t.rest.kcal)} kcal (${which})`;
+  }
+
   /** The copilot's suggested targets next to today's, with Apply. Nothing changes until it's tapped. */
   function proposalHtml(m) {
     const p = m.proposal;
@@ -3313,7 +3334,7 @@
     const rest = p.rest && !p.rest.clear ? p.rest : null;
     const title = today ? `${esc(p.label || "Today")} · today only` : rest ? "Training days" : "Suggested daily targets";
     let body = list(p, m.applied ? m.was : cur);
-    if (rest) body += `<p class="fuel-proposal__title">Rest days · ${rest.days.map((d) => DAY_NAMES[d] || d).join(", ")}</p>${list(rest, null)}`;
+    if (rest) body += `<p class="fuel-proposal__title">Rest days · ${rest.days.indexOf("schedule") >= 0 ? "follows your program" : rest.days.map((d) => DAY_NAMES[d] || d).join(", ")}</p>${list(rest, null)}`;
     else if (p.rest && p.rest.clear) body += `<p class="fuel-proposal__goal">Also removes your separate rest-day numbers.</p>`;
     let goal = "";
     if (p.change_goal) {
@@ -3466,7 +3487,8 @@
             Object.assign(pending, { pending: false, content: data.reply });
             if (data.proposal) Object.assign(pending, { proposal: data.proposal, id: ++state.chatId });
             if (data.remember) Object.assign(pending, { remember: data.remember, id: pending.id || ++state.chatId });
-            else if (data.proposalDropped) pending.content += "\n\n(I can't suggest those numbers here. Fuel's safety checks stop changes that are too low or too big in one step.)";
+            if (data.manualTargets && !data.proposal) pending.manualTargets = true;
+            if (data.proposalDropped) pending.content += "\n\n(I can't suggest those numbers here. Fuel's safety checks stop changes that are too low or too big in one step.)";
             setAiToday(data.aiToday);
             const left = body.querySelector("[data-chat-left]");
             if (left) left.textContent = aiLeftText();
@@ -3617,6 +3639,10 @@
             send(starter.dataset.starter);
             return;
           }
+          if (e.target.closest("[data-manual-targets]")) {
+            openTargets({ rest: true });
+            return;
+          }
           const apply = e.target.closest("[data-apply]");
           const dismiss = e.target.closest("[data-dismiss]");
           const msg = state.chat.find((m) => m.proposal && String(m.id) === String((apply || dismiss || {}).dataset && (apply || dismiss).dataset[apply ? "apply" : "dismiss"]));
@@ -3658,10 +3684,10 @@
             state.chat.push({
               role: "assistant",
               note: true,
-              content: t.applies_to === "today" ? `Today's targets are now ${nums}. Tomorrow goes back to normal.` : `Targets updated: ${nums}${t.rest && !t.rest.clear ? ". Rest days are set too." : "."}`,
+              content: t.applies_to === "today" ? `Today's targets are now ${nums}. Tomorrow goes back to normal.` : restPlanLine(t) || `Targets updated: ${nums}.`,
             });
             render();
-            toast(t.applies_to === "today" ? "Today's targets updated" : "Targets updated");
+            toast(t.applies_to === "today" ? "Today's targets updated" : restPlanLine(t) || "Targets updated");
           } catch (err) {
             apply.disabled = false;
             apply.textContent = "Apply these";
@@ -4551,7 +4577,7 @@
     </div>`;
   }
 
-  function openTargets() {
+  function openTargets(opts) {
     const g = state.targets || {};
     const val = (k) => (g[k] > 0 ? Math.round(g[k]) : "");
     const rows = [
@@ -4662,6 +4688,13 @@
         // Rest-day plan (2026-12-18)
         const restOn = body.querySelector("[data-rest-on]");
         const restBody = body.querySelector("[data-rest-body]");
+        if (opts && opts.rest) {
+          // From the copilot's "set these yourself" button: straight to the rest-day numbers.
+          restOn.checked = true;
+          restBody.hidden = false;
+          const sec = body.querySelector("[data-rest]");
+          if (sec && sec.scrollIntoView) sec.scrollIntoView({ block: "start" });
+        }
         const schedBtn = body.querySelector("[data-rest-mode]");
         const schedNote = body.querySelector("[data-rest-sched-note]");
         const dayBtns = Array.from(body.querySelectorAll("[data-rest-day]"));
@@ -4864,7 +4897,7 @@
   function versionLine() {
     const v = state.versions || {};
     const core = v.core || "not pasted since 21 Dec";
-    const behind = (v.backend && v.backend < "2026-12-21a") || core !== MacroCore.CORE_VERSION;
+    const behind = (v.backend && v.backend < "2026-12-21b") || core !== MacroCore.CORE_VERSION;
     return `Fuel backend ${v.backend || "unknown"} · core ${core}${behind ? " · older than this app" : ""}`;
   }
 
