@@ -329,6 +329,68 @@
   eq("pace: goal in the wrong direction is ignored", C.goalPace("2026-09-01", 80, -0.5, 85, "2026-09-15")[1].kg, 79);
   eq("pace: no rate, no line", C.goalPace("2026-09-01", 80, 0, 75, "2026-12-01").length, 0);
 
+  // --- rest days follow the program, cardio, weekly balance (2026-12-21) ---------------
+  // Max's real layout: A weeks rest Thu + Sun, B weeks rest Wed + Sun (A week from Monday 14 Dec 2026).
+  const abRest = (d) => {
+    const weekB = (C.daysBetween("2026-12-14", C.mondayOf(d)) / 7) % 2 !== 0;
+    return (weekB ? ["Wednesday", "Sunday"] : ["Thursday", "Sunday"]).indexOf(C.weekdayName(d)) >= 0;
+  };
+  const restRow = (days) => [{ effective_date: "2026-11-01", kcal: 2650, protein_g: 180, carbs_g: 300, fat_g: 80, rest_kcal: 2250, rest_protein_g: 180, rest_carbs_g: 200, rest_fat_g: 80, rest_days: days }];
+  const program = { followProgram: true, isRest: abRest };
+  let followAll = true;
+  let typedWrong = 0;
+  for (let i = 0; i < 28; i++) {
+    const d = C.addDays("2026-12-14", i);
+    if (C.targetOn(restRow("thu,sun"), d, program).day_type !== (abRest(d) ? "rest" : undefined)) followAll = false;
+    if (C.targetOn(restRow("thu,sun"), d).day_type !== (abRest(d) ? "rest" : undefined)) typedWrong++;
+  }
+  eq("rest days: with a program, every one of 28 days follows it (typed thu,sun ignored)", followAll, true);
+  eq("rest days: typed thu,sun alone is wrong on 4 of 28 days in A/B weeks (why the program decides)", typedWrong, 4);
+  eq("rest days: Monday 21 Dec is training, Sunday 20 is rest", [C.targetOn(restRow("thu,sun"), "2026-12-21", program).kcal, C.targetOn(restRow("thu,sun"), "2026-12-20", program).kcal], [2650, 2250]);
+  eq("rest days: without a program, typed weekdays still work", C.targetOn(restRow("thu,sun"), "2026-12-24").day_type, "rest");
+  eq("rest days: 'schedule' with no program counts as ordinary", C.targetOn(restRow("schedule"), "2026-12-20"), restRow("schedule")[0]);
+  eq("rest days: an empty rest_days is no rest plan", C.targetOn(restRow(""), "2026-12-20", program).kcal, 2650);
+
+  eq("cardio: zone 3, 45 min, 80 kg = 360", C.cardioKcal({ zone: 3, minutes: 45 }, 80), 360);
+  eq("cardio: zone 1 is gentle", C.cardioKcal({ zone: 1, minutes: 60 }, 80), 200);
+  eq("cardio: zone 5, 20 min, 70 kg", C.cardioKcal({ zone: 5, minutes: 20 }, 70), 260);
+  eq("cardio: no weight, nothing", C.cardioKcal({ zone: 3, minutes: 45 }, null), 0);
+  eq("cardio: a bad zone, nothing", C.cardioKcal({ zone: 6, minutes: 45 }, 80), 0);
+  eq("cardio: a day is capped at 1,000", C.cardioDayKcal([{ kcal: 700 }, { kcal: 600 }]), 1000);
+  const withCardio = C.ownTarget(restRow("thu,sun"), "2026-12-21", Object.assign({ cardio: { "2026-12-21": 360 } }, program));
+  eq("cardio: own target goes up, protein stays", [withCardio.kcal, withCardio.protein_g, withCardio.cardio_kcal], [3010, 180, 360]);
+  near("cardio: macros still add up (4/4/9)", C.kcalFrom(withCardio.protein_g, withCardio.carbs_g, withCardio.fat_g), C.kcalFrom(180, 300, 80) + 360, 9);
+  const greenOwn = C.weekSummary({ "2026-12-21": { kcal: 3000, protein_g: 180 } }, restRow("thu,sun"), "2026-12-21", Object.assign({ cardio: { "2026-12-21": 360 } }, program));
+  eq("cardio: a green day is judged against the day with cardio", greenOwn.days[0].green, true);
+
+  // Weekly balance. Week of 21 Dec (week B): Mon 2650, Tue 2650, Wed 2250 rest, Thu-Sat 2650, Sun 2250 = 17,750.
+  const bh = restRow("schedule");
+  const bOpts = { followProgram: true, isRest: abRest };
+  const over = C.weekBalance({ "2026-12-21": { kcal: 2850 } }, bh, "2026-12-22", bOpts);
+  eq("balance: week target is the sum of each day's own", over.weekTarget, 17750);
+  eq("balance: over 200 on Monday takes 35 off Tuesday (its share of 6 days)", [over.delta, over.adjusted, over.base, over.daysLeft], [-35, 2615, 2650, 6]);
+  eq("balance: protein stays", over.target.protein_g, 180);
+  near("balance: macros still add up", C.kcalFrom(over.target.protein_g, over.target.carbs_g, over.target.fat_g), C.kcalFrom(180, 300, 80) - 35, 9);
+  const under = C.weekBalance({ "2026-12-21": { kcal: 2150 } }, bh, "2026-12-22", bOpts);
+  eq("balance: under 500 on Monday adds 88 to Tuesday", under.delta, 88);
+  const noLog = C.weekBalance({}, bh, "2026-12-24", bOpts);
+  eq("balance: days with nothing logged count as on target", [noLog.delta, noLog.weekEatenBefore], [0, 2650 + 2650 + 2250]);
+  const wed = C.weekBalance({ "2026-12-21": { kcal: 3150 } }, bh, "2026-12-23", bOpts);
+  eq("balance: a rest day's share follows its own (smaller) number", wed.delta, Math.round(-500 * 2250 / (17750 - 5300)));
+  const big = C.weekBalance({ "2026-12-21": { kcal: 6650 }, "2026-12-22": { kcal: 6650 } }, bh, "2026-12-23", bOpts);
+  eq("balance: never more than 10% under a day's own", [big.delta, big.adjusted], [-225, 2025]);
+  const tiny = C.weekBalance({ "2026-12-21": { kcal: 500 }, "2026-12-22": { kcal: 500 } }, bh, "2026-12-23", bOpts);
+  eq("balance: never more than 10% over either", tiny.delta, 225);
+  const low = C.weekBalance({ "2026-12-21": { kcal: 4000 } }, [{ effective_date: "2026-11-01", kcal: 1300, protein_g: 100, carbs_g: 120, fat_g: 40 }], "2026-12-22");
+  eq("balance: never under 1,200", low.adjusted, 1200);
+  eq("balance: Monday always starts fresh", C.weekBalance({ "2026-12-20": { kcal: 9000 } }, bh, "2026-12-21", bOpts).delta, 0);
+  eq("balance: green days still judge each day against its own", C.isGreenDay({ kcal: 2650, protein_g: 180 }, C.ownTarget(bh, "2026-12-22", bOpts)), true);
+  eq("balance: eating the adjusted number is still a green day", C.isGreenDay({ kcal: big.adjusted, protein_g: 180 }, C.ownTarget(bh, "2026-12-23", bOpts)), true);
+  eq("balance: cardio before today counts in the week", C.weekBalance({ "2026-12-21": { kcal: 3010 } }, bh, "2026-12-22", Object.assign({ cardio: { "2026-12-21": 360 } }, bOpts)).delta, 0);
+  eq("week line: logged so far against the week's own targets", C.weekLine({ "2026-12-21": { kcal: 2850 }, "2026-12-22": { kcal: 1000 } }, bh, "2026-12-22", bOpts), { eaten: 3850, target: 17750, weekStart: "2026-12-21" });
+  eq("shiftTarget: no change for 0", C.shiftTarget({ kcal: 2000, protein_g: 150, carbs_g: 200, fat_g: 60 }, 0), { kcal: 2000, protein_g: 150, carbs_g: 200, fat_g: 60 });
+  truthy("core version is set", /^\d{8}[a-z]$/.test(C.CORE_VERSION));
+
   // --- report -------------------------------------------------------------------------
   const failed = results.filter((x) => !x.ok);
   document.getElementById("summary").textContent = `${results.length - failed.length} passed, ${failed.length} failed`;

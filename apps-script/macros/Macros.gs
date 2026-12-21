@@ -84,7 +84,7 @@
  * or change rows carrying their own id.
  */
 
-const MACROS_VERSION = "2026-12-19a";
+const MACROS_VERSION = "2026-12-21a";
 const TIMEZONE = "Australia/Sydney";
 const MAIN_SESSIONS_GID = 1169726169; // "Sessions Remaining" in the CRM sheet
 const CARD_URL = "https://maxfit.now/card/";
@@ -119,6 +119,8 @@ const TABS = {
       // top-ups at about cost. Price only: plans, limits and guardrails are
       // unchanged (scope_exempt above is a separate switch).
       "friends_price",
+      // Weekly balance (2026-12-21): Y = today's calories move a little with the rest of the week. Exempt members only, off by default.
+      "weekly_balance",
     ],
     text: ["slug", "key", "trial_started", "plan_until", "comp_until", "disclaimer_accepted"],
   },
@@ -232,6 +234,13 @@ const TABS = {
     headers: ["slug", "prefs", "sent", "updated_at"],
     text: ["slug"],
   },
+  // Cardio (2026-12-21): one row per session. kcal = the estimated extra added to that day's target, worked out when it
+  // was saved (exempt members only; blank for everyone else, whose targets never change). zone 1-5, minutes.
+  cardio: {
+    name: "Cardio",
+    headers: ["id", "slug", "date", "activity", "zone", "minutes", "kcal", "kg_used", "created_at"],
+    text: ["id", "slug", "date"],
+  },
   // Copilot memory (2026-12-17): short notes the person chose to keep, so tomorrow's chat starts with them. source: ai (the copilot suggested it) | you.
   copilotMemory: {
     name: "Copilot Memory",
@@ -337,6 +346,8 @@ const MEMBER_ACTIONS = {
   memorySave: actionMemorySave_,
   memoryDelete: actionMemoryDelete_,
   scheduleInfo: actionScheduleInfo_,
+  cardioSave: actionCardioSave_,
+  cardioDelete: actionCardioDelete_,
 };
 
 const COACH_ACTIONS = {
@@ -951,10 +962,20 @@ function actionMe_(payload, member) {
     }
   }
   const logRows = readRows_("logs");
+  const viewDate = validDate_(payload.date);
+  const days = dayPlanFor_(slug, [viewDate]);
   return {
     member: memberPayload_(member),
     targets: targetsFor_(slug),
-    dayTargets: dayTargetsFor_(slug, validDate_(payload.date)),
+    dayTargets: days.plan[viewDate] || null,
+    // 2026-12-21: what counts on every day from last Monday to a week ahead, so switching days on the phone (and
+    // tomorrow's first open, before the server answers) shows the right numbers; plus this week's running total.
+    dayPlan: days.plan,
+    weekLine: days.weekLine,
+    cardio: cardioFor_(slug, MacroCore.addDays(MacroCore.mondayOf(todaySydney_()), -7)),
+    cardioKg: member.scope_exempt === "Y" ? cardioWeight_(slug) : null,
+    // This project's pasted copy of card/macros-core.js (MacrosCore.gs), so Settings can show whether it's current.
+    coreVersion: MacroCore.CORE_VERSION || "",
     restPlan: restPlanFor_(slug),
     day: dayFor_(slug, validDate_(payload.date), logRows),
     weightTrend: member.hide_weight === "Y" ? null : weightTrend_(slug),
@@ -970,7 +991,9 @@ function actionMe_(payload, member) {
 }
 
 function actionGetDay_(payload, member) {
-  return { day: dayFor_(String(member.slug), validDate_(payload.date)) };
+  const slug = String(member.slug);
+  const date = validDate_(payload.date);
+  return { day: dayFor_(slug, date), dayTargets: dayTargetsFor_(slug, date), cardio: cardioFor_(slug, date).filter((c) => c.date === date) };
 }
 
 /** Checks and cleans one food item from the phone. Macros are recomputed here from per-100g values and grams — never trusted as sent. */
@@ -1139,7 +1162,15 @@ function actionSaveTargets_(payload, member) {
     else appendRow_("targets", row);
     recordTargetHistory_(slug, row, "client", hasRest ? { rest: rest } : undefined);
   });
-  return { targets: targetsFor_(slug), dayTargets: dayTargetsFor_(slug, validDate_(payload.date)), restPlan: restPlanFor_(slug) };
+  return Object.assign({ targets: targetsFor_(slug), restPlan: restPlanFor_(slug) }, planReply_(slug, payload.date));
+}
+
+/** What a save sends back so the phone's numbers change at once: the day shown, the per-day map and the week line. */
+function planReply_(slug, date) {
+  forgetMemberMemo_(slug);
+  const d = validDate_(date);
+  const days = dayPlanFor_(slug, [d]);
+  return { dayTargets: days.plan[d] || null, dayPlan: days.plan, weekLine: days.weekLine };
 }
 
 /** A rest-day plan typed in by hand: checked like their main numbers; null clears it. */
@@ -1157,7 +1188,43 @@ function cleanManualRest_(raw, exempt, slug) {
     return Object.assign({}, check.targets, { days: ["schedule"] });
   }
   if (days.length >= 7) throw userError_("bad_days", "Pick fewer than seven rest days.");
+  // A program with training days set always decides (2026-12-21), so store it that way.
+  if (hasSchedule_(slug)) return Object.assign({}, check.targets, { days: ["schedule"] });
   return Object.assign({}, check.targets, { days: COPILOT_WEEKDAYS_.filter((d) => seen[d]) });
+}
+
+/**
+ * Log a cardio session (2026-12-21): { date, activity, zone 1-5, minutes }. Anyone can log one; only members exempt from
+ * the scope-of-practice limits get the estimated extra added to that day's target (worked out now from their latest
+ * weigh-in and stored, so later weigh-ins don't change past days). Today and the 7 days before only.
+ */
+function actionCardioSave_(payload, member) {
+  const slug = String(member.slug);
+  const date = validDate_(payload.date);
+  const today = todaySydney_();
+  if (date > today || date < MacroCore.addDays(today, -7)) throw userError_("bad_date", "Cardio can be logged for today and the week before.");
+  const zone = Math.round(Number(payload.zone));
+  if (!(zone >= 1 && zone <= 5)) throw userError_("bad_zone", "Pick how hard it was, zone 1 to 5.");
+  const minutes = Math.round(Number(payload.minutes));
+  if (!(minutes >= 1 && minutes <= MacroCore.CARDIO_MAX_MINUTES)) throw userError_("bad_minutes", "Enter how long it was, 1 to " + MacroCore.CARDIO_MAX_MINUTES + " minutes.");
+  const activity = cleanText_(payload.activity, 40) || "Cardio";
+  const exempt = member.scope_exempt === "Y";
+  const kg = exempt ? cardioWeight_(slug) : null;
+  const kcal = exempt && kg ? MacroCore.cardioKcal({ zone: zone, minutes: minutes }, kg) : "";
+  withLock_(() => appendRow_("cardio", { id: Utilities.getUuid(), slug: slug, date: date, activity: activity, zone: zone, minutes: minutes, kcal: kcal, kg_used: exempt && kg ? kg : "", created_at: nowStamp_() }));
+  return Object.assign({ cardio: cardioFor_(slug, MacroCore.addDays(MacroCore.mondayOf(today), -7)), noWeight: exempt && !kg }, planReply_(slug, payload.date));
+}
+
+/** Remove one of their own cardio sessions: { cardio_id }. */
+function actionCardioDelete_(payload, member) {
+  const slug = String(member.slug);
+  const id = String(payload.cardio_id || "");
+  withLock_(() => {
+    const row = readRows_("cardio").find((r) => String(r.id) === id && String(r.slug) === slug);
+    if (!row) throw userError_("not_found", "That cardio session isn't there any more.");
+    tab_("cardio").deleteRow(row._row);
+  });
+  return Object.assign({ cardio: cardioFor_(slug, MacroCore.addDays(MacroCore.mondayOf(todaySydney_()), -7)) }, planReply_(slug, payload.date));
 }
 
 /** For Fuel's targets screen: does their program say which days they train, and which week is this? */
@@ -1265,9 +1332,13 @@ function actionSetPrefs_(payload, member) {
   const changes = {};
   if (payload.hide_kcal !== undefined) changes.hide_kcal = payload.hide_kcal ? "Y" : "N";
   if (payload.hide_weight !== undefined) changes.hide_weight = payload.hide_weight ? "Y" : "N";
+  // Weekly balance changes their calories, so it's only for members exempt from the scope-of-practice limits; ignored for anyone else.
+  if (payload.weekly_balance !== undefined && member.scope_exempt === "Y") changes.weekly_balance = payload.weekly_balance ? "Y" : "N";
   if (Object.keys(changes).length) updateRow_("members", member._row, changes);
   Object.assign(member, changes);
-  return { member: memberPayload_(member) };
+  const out = { member: memberPayload_(member) };
+  if (changes.weekly_balance) Object.assign(out, planReply_(String(member.slug), payload.date));
+  return out;
 }
 
 function memberPayload_(member) {
@@ -1279,6 +1350,7 @@ function memberPayload_(member) {
     hide_weight: member.hide_weight === "Y",
     disclaimer_accepted: String(member.disclaimer_accepted || ""),
     scope_exempt: member.scope_exempt === "Y",
+    weekly_balance: member.scope_exempt === "Y" && member.weekly_balance === "Y",
   };
 }
 
@@ -2597,7 +2669,7 @@ function fuelGoalStats_(member, since) {
   let target = 0;
   for (let i = 14; i >= 1; i--) {
     const date = MacroCore.addDays(today, -i);
-    const t = MacroCore.targetOn(history, date, restOpts_(slug, history)) || fallback;
+    const t = MacroCore.ownTarget(history, date, restOpts_(slug, history)) || fallback;
     if (t) target = t.kcal;
     const totals = dayTotals[date];
     if (!totals || !(totals.kcal > 0)) continue;
@@ -3855,17 +3927,149 @@ function hasSchedule_(slug) {
 }
 
 /**
- * What MacroCore.targetOn needs for rest days that follow the training schedule: a date is a rest day when their program
- * has days set and nothing is scheduled then. Only built (so only reads the CRM) when a target row says "schedule".
+ * What MacroCore.targetOn / ownTarget need for one member (2026-12-21):
+ * - rest days: whenever their program has training days set, the PROGRAM says which days are rest days (followProgram),
+ *   whatever weekdays a rest plan lists, because picked weekdays can't follow A/B weeks. Without days set, a rest plan's
+ *   picked weekdays apply, and "schedule" quietly counts as ordinary days.
+ * - cardio: { date: extra kcal } from the Cardio tab, for members exempt from the scope-of-practice limits only.
+ * Only reads the CRM when a target row has a rest plan. undefined when neither applies.
  */
 function restOpts_(slug, history) {
-  if (!(history || []).some((h) => String(h.rest_days || "").indexOf("schedule") >= 0)) return undefined;
-  return {
-    isRest: (date) => {
-      const program = programMemoFor_(slug);
-      return programHasDays_(program) && scheduledOn_(program, date).length === 0;
-    },
-  };
+  const hasRestPlan = (history || []).some((h) => Number(h.rest_kcal) > 0 && String(h.rest_days || "").trim());
+  const cardio = cardioMapFor_(slug);
+  if (!hasRestPlan && !cardio) return undefined;
+  const opts = {};
+  if (cardio) opts.cardio = cardio;
+  if (hasRestPlan) {
+    const program = programMemoFor_(slug);
+    const has = programHasDays_(program);
+    opts.followProgram = has;
+    opts.isRest = (date) => has && scheduledOn_(program, date).length === 0;
+  }
+  return opts;
+}
+
+const memberMemo_ = {};
+/** The member's row (read once per run), for checks that don't have it to hand. */
+function memberMemoFor_(slug) {
+  if (!(slug in memberMemo_)) memberMemo_[slug] = readRows_("members").find((m) => String(m.slug) === slug) || null;
+  return memberMemo_[slug];
+}
+
+const cardioMemo_ = {};
+/** { "YYYY-MM-DD": extra kcal } for an exempt member's logged cardio, or null (none, or not exempt). */
+function cardioMapFor_(slug) {
+  if (slug in cardioMemo_) return cardioMemo_[slug];
+  let out = null;
+  const member = memberMemoFor_(slug);
+  if (member && member.scope_exempt === "Y") {
+    const byDate = {};
+    readRows_("cardio").forEach((r) => {
+      if (String(r.slug) !== slug) return;
+      (byDate[String(r.date)] = byDate[String(r.date)] || []).push({ kcal: Number(r.kcal) || 0 });
+    });
+    Object.keys(byDate).forEach((d) => {
+      const k = MacroCore.cardioDayKcal(byDate[d]);
+      if (k > 0) (out = out || {})[d] = k;
+    });
+  }
+  cardioMemo_[slug] = out;
+  return out;
+}
+
+/** Forget what this run has read about a member (after a save changes it). */
+function forgetMemberMemo_(slug) {
+  delete memberMemo_[slug];
+  delete cardioMemo_[slug];
+}
+
+/** The member's cardio sessions from `fromDate` on: [{ id, date, activity, zone, minutes, kcal }], oldest first. */
+function cardioFor_(slug, fromDate) {
+  return readRows_("cardio")
+    .filter((r) => String(r.slug) === slug && String(r.date) >= fromDate)
+    .map((r) => ({ id: String(r.id), date: String(r.date), activity: String(r.activity || ""), zone: Number(r.zone) || 0, minutes: Number(r.minutes) || 0, kcal: Number(r.kcal) || 0 }))
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+}
+
+/** The weight cardio is worked out from: the latest weigh-in (one a day, averaged), or null. */
+function cardioWeight_(slug) {
+  const w = weightsFor_(slug);
+  return w.length ? Number(w[w.length - 1].kg) : null;
+}
+
+/**
+ * What counts on each date, one read of everything (2026-12-21). Returns
+ * { plan: { date: day }, balance, weekLine } where a day is
+ * { kcal, protein_g, carbs_g, fat_g, type: "base" | "rest" | "custom", label, workouts: [names] | null, week: "A" | "B" | null,
+ *   cardio_kcal, own_kcal, balance? }.
+ * Dates: the Monday of last week to 6 days after today, plus any extra date asked for. Today's entry carries the weekly
+ * balance when it's switched on (exempt members only); every other day shows its own target.
+ */
+function dayPlanFor_(slug, extraDates) {
+  const member = memberMemoFor_(slug);
+  const exempt = !!member && member.scope_exempt === "Y";
+  const history = historyFor_(slug);
+  const opts = restOpts_(slug, history);
+  const today = todaySydney_();
+  const program = programMemoFor_(slug);
+  const hasDays = programHasDays_(program);
+  const from = MacroCore.addDays(MacroCore.mondayOf(today), -7);
+  const dates = [];
+  for (let d = from; d <= MacroCore.addDays(today, 6); d = MacroCore.addDays(d, 1)) dates.push(d);
+  (extraDates || []).forEach((d) => {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(String(d)) && dates.indexOf(d) < 0) dates.push(d);
+  });
+  const logs = readRows_("logs");
+  const earliest = dates.reduce((a, b) => (b < a ? b : a), from);
+  const totals = dayTotalsFor_(slug, MacroCore.mondayOf(earliest), logs);
+  const balanceOn = exempt && member.weekly_balance === "Y";
+  const balance = balanceOn ? MacroCore.weekBalance(totals, history, today, opts) : null;
+  const plan = {};
+  dates.forEach((d) => {
+    const own = MacroCore.ownTarget(history, d, opts);
+    if (!own) return;
+    const shown = d === today && balance ? balance.target : own;
+    plan[d] = {
+      kcal: Number(shown.kcal),
+      protein_g: Number(shown.protein_g),
+      carbs_g: Number(shown.carbs_g),
+      fat_g: Number(shown.fat_g),
+      type: own.day_type || "base",
+      label: String(own.label || ""),
+      workouts: hasDays ? scheduledOn_(program, d) : null,
+      week: hasDays ? scheduleWeek_(program, d) : null,
+      cardio_kcal: Number(own.cardio_kcal) || 0,
+      own_kcal: Number(own.kcal),
+    };
+    if (d === today && balance) {
+      plan[d].balance = { delta: balance.delta, base: balance.base, adjusted: balance.adjusted, weekTarget: balance.weekTarget, weekEatenBefore: balance.weekEatenBefore, daysLeft: balance.daysLeft };
+    }
+  });
+  return { plan: plan, balance: balance, weekLine: MacroCore.weekLine(totals, history, today, opts) };
+}
+
+/**
+ * Read-only, run from the editor (2026-12-21): prints 28 days of what Fuel counts for a member, and why.
+ * fuelDayCheck() checks Max; fuelDayCheck("someslug") anyone. Changes nothing.
+ */
+function fuelDayCheck(slugArg) {
+  const slug = slugify_(slugArg || OWNER_SLUG_);
+  const history = historyFor_(slug);
+  const opts = restOpts_(slug, history);
+  const program = programMemoFor_(slug);
+  const today = todaySydney_();
+  const latest = history.filter((h) => !h.only_date && h.effective_date <= today).pop();
+  const lines = ["Fuel day check for " + slug + " (today " + today + ", Macros.gs " + MACROS_VERSION + ", core " + (MacroCore.CORE_VERSION || "old: re-paste MacrosCore.gs") + ")"];
+  lines.push("Program: " + (programHasDays_(program) ? program.map((w) => w.name + " A:" + (w.days.join("/") || "-") + (w.ab ? " B:" + (w.daysB.join("/") || "-") : "")).join(", ") + (program[0] && program[0].ab ? " (A/B weeks from " + (program[0].anchor || "no start date, every week counts as A") + ")" : "") : "no training days set"));
+  lines.push("Latest targets row: " + (latest ? latest.effective_date + " " + latest.kcal + " kcal" + (latest.rest_kcal > 0 ? ", rest days " + latest.rest_kcal + " kcal on " + latest.rest_days + (opts && opts.followProgram ? " (rest days follow the program)" : "") : ", no rest-day numbers (every day the same)") : "none"));
+  for (let i = -14; i < 14; i++) {
+    const d = MacroCore.addDays(today, i);
+    const t = MacroCore.ownTarget(history, d, opts);
+    const on = scheduledOn_(program, d);
+    lines.push(d + " " + MacroCore.weekdayName(d).slice(0, 3) + (scheduleWeek_(program, d) ? " week " + scheduleWeek_(program, d) : "") + ": " + (on.length ? on.join(" + ") : "nothing scheduled") + " -> " + (t ? t.kcal + " kcal (" + (t.day_type || "base") + (t.cardio_kcal ? ", +" + t.cardio_kcal + " cardio" : "") + ")" : "no targets"));
+  }
+  console.log(lines.join("\n"));
+  return lines.join("\n");
 }
 
 /** Everything the copilot knows about their training, worked out from their own rows. */
@@ -3987,9 +4191,15 @@ function copilotContext_(member, date) {
   if (rest) {
     lines.push("Rest-day plan in force: " + (rest.days.indexOf("schedule") >= 0 ? "the days their training program has nothing scheduled (it follows their program, A/B weeks included)" : rest.days.join(", ")) + " use " + rest.kcal + " kcal, " + rest.protein_g + "g protein, " + rest.carbs_g + "g carbs, " + rest.fat_g + "g fat. The current daily targets above are their training-day numbers.");
   } else lines.push("No separate rest-day plan: every day uses the same targets.");
-  if (dayNow && (dayNow.type !== "base" || dayNow.kcal !== (t && t.kcal))) {
-    lines.push("Today's targets are " + (dayNow.type === "custom" ? "a one-day change" + (dayNow.label ? " (" + dayNow.label + ")" : "") : dayNow.type === "rest" ? "the rest-day numbers" : "the usual numbers") + ": " + dayNow.kcal + " kcal, " + dayNow.protein_g + "g protein, " + dayNow.carbs_g + "g carbs, " + dayNow.fat_g + "g fat.");
+  if (dayNow && dayNow.workouts) {
+    lines.push("Today is a " + (dayNow.workouts.length ? "training day in their program (" + dayNow.workouts.join(" + ") + ")" : "rest day in their program (nothing scheduled)") + (dayNow.week ? ", week " + dayNow.week + " of their A/B weeks" : "") + ". Fuel works out training and rest days from the program, so never tell them a different kind of day.");
   }
+  if (dayNow && (dayNow.type !== "base" || dayNow.kcal !== (t && t.kcal))) {
+    lines.push("Today's targets are " + (dayNow.type === "custom" ? "a one-day change" + (dayNow.label ? " (" + dayNow.label + ")" : "") : dayNow.type === "rest" ? "the rest-day numbers" : "the usual numbers") + (dayNow.cardio_kcal ? " plus " + dayNow.cardio_kcal + " kcal for the cardio they logged today" : "") + (dayNow.balance && dayNow.balance.delta ? (dayNow.balance.delta < 0 ? ", less " : ", plus ") + Math.abs(dayNow.balance.delta) + " kcal of weekly balance" : "") + ": " + dayNow.kcal + " kcal, " + dayNow.protein_g + "g protein, " + dayNow.carbs_g + "g carbs, " + dayNow.fat_g + "g fat. This is the number on their screen.");
+  }
+  if (dayNow && dayNow.balance) lines.push("Weekly balance is on: today's target is " + dayNow.balance.adjusted + " (normally " + dayNow.balance.base + ").");
+  const cardioToday = cardioFor_(slug, date).filter((c) => c.date === date);
+  if (cardioToday.length) lines.push("Cardio logged today: " + cardioToday.map((c) => c.activity + " " + c.minutes + " min, zone " + c.zone).join("; ") + ".");
   const eaten = dayFor_(slug, date).totals;
   if (eaten && eaten.kcal > 0) lines.push("Eaten so far today: " + Math.round(eaten.kcal) + " kcal, " + Math.round(eaten.protein_g) + "g protein, " + Math.round(eaten.carbs_g) + "g carbs, " + Math.round(eaten.fat_g) + "g fat.");
   else lines.push("Nothing logged yet today.");
@@ -4186,7 +4396,7 @@ function actionCopilotApply_(payload, member) {
     else appendRow_("targets", row);
     recordTargetHistory_(slug, row, "copilot", p.rest ? { rest: p.rest.clear ? null : p.rest } : undefined);
   });
-  return { targets: targetsFor_(slug), dayTargets: dayTargetsFor_(slug, today), restPlan: restPlanFor_(slug) };
+  return Object.assign({ targets: targetsFor_(slug), restPlan: restPlanFor_(slug) }, planReply_(slug, today));
 }
 
 // ---------------------------------------------------------------------------
@@ -4234,10 +4444,7 @@ function restPlanFor_(slug) {
 
 /** What counts on one date: { kcal, protein_g, carbs_g, fat_g, type: "base" | "rest" | "custom", label }, or null before any targets. */
 function dayTargetsFor_(slug, date) {
-  const history = historyFor_(slug);
-  const t = MacroCore.targetOn(history, date, restOpts_(slug, history));
-  if (!t) return null;
-  return { kcal: Number(t.kcal), protein_g: Number(t.protein_g), carbs_g: Number(t.carbs_g), fat_g: Number(t.fat_g), type: t.day_type || "base", label: String(t.label || "") };
+  return dayPlanFor_(slug, [date]).plan[date] || null;
 }
 
 /**
@@ -4465,7 +4672,7 @@ function actionProgress_(payload, member) {
   for (let i = 13; i >= 0; i--) {
     const date = MacroCore.addDays(today, -i);
     const totals = dayTotals[date] || { kcal: 0, protein_g: 0, carbs_g: 0, fat_g: 0 };
-    const target = MacroCore.targetOn(history, date, restOpts_(slug, history));
+    const target = MacroCore.ownTarget(history, date, restOpts_(slug, history));
     days.push({
       date: date,
       kcal: totals.kcal,
