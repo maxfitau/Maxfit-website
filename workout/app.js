@@ -2832,10 +2832,14 @@ function layoutShowAll_(ctx) {
   els.list.appendChild(labels);
 
   ctx.items.forEach((item) => {
+    const heading = absHeadingFor_(item);
+    if (heading) els.list.appendChild(heading);
     const body = item.type === "exercise" ? renderExerciseBody_(ctx, item) : item.type === "boxing" ? renderBoxingCard_(ctx, item) : renderSupersetBody_(ctx, item);
     els.list.appendChild(body);
   });
 
+  const absLine = absNoteLine_(ctx);
+  if (absLine) els.list.appendChild(absLine);
   ctx.addExerciseWrap = buildAddExerciseControl(ctx);
   els.list.appendChild(ctx.addExerciseWrap);
   els.list.appendChild(buildNotesBox_(ctx));
@@ -2932,6 +2936,8 @@ function layoutChecklist_(ctx) {
   }
 
   ctx.items.forEach((item, idx) => {
+    const heading = absHeadingFor_(item);
+    if (heading) els.list.appendChild(heading);
     if (idx === ctx.checklistOpenIndex) {
       const open = document.createElement("div");
       open.className = "workout__cl-open";
@@ -2978,6 +2984,8 @@ function layoutChecklist_(ctx) {
     }
   });
 
+  const absLine = absNoteLine_(ctx);
+  if (absLine) els.list.appendChild(absLine);
   ctx.addExerciseWrap = buildAddExerciseControl(ctx);
   els.list.appendChild(ctx.addExerciseWrap);
   els.list.appendChild(buildNotesBox_(ctx));
@@ -3090,6 +3098,15 @@ function layoutSimple_(ctx) {
   const elapsedText = ctx.isToday && !coachMode ? ` · ${formatElapsed(workoutTimerStart ? Date.now() - workoutTimerStart : (ctx.finalElapsed || 0))}` : "";
   meta.textContent = `Exercise ${Math.min(curItemIdx + 1, ctx.items.length)} of ${ctx.items.length}${elapsedText}`;
   container.appendChild(meta);
+  // An abs exercise moved here this week says so on its own screen.
+  const curItem = ctx.items[curItemIdx];
+  const curMoved = curItem && (curItem.type === "exercise" ? curItem.exercise.absMoved : curItem.type === "superset" && curItem.members.some((m) => m.exercise.absMoved));
+  if (curMoved) {
+    const tag = document.createElement("p");
+    tag.className = "workout__abs-heading";
+    tag.textContent = "Abs (moved here this week for recovery)";
+    container.appendChild(tag);
+  }
 
   const step = steps[ctx.simpleIndex];
   if (!step) {
@@ -3206,6 +3223,8 @@ function layoutSimple_(ctx) {
   }
 
   els.list.appendChild(container);
+  const absLine = absNoteLine_(ctx);
+  if (absLine) els.list.appendChild(absLine);
   ctx.addExerciseWrap = buildAddExerciseControl(ctx);
   els.list.appendChild(ctx.addExerciseWrap);
   els.list.appendChild(buildNotesBox_(ctx));
@@ -3971,12 +3990,82 @@ function isBodyweightExercise_(name) {
   return BODYWEIGHT_NAME_HINTS_.some((hint) => key.includes(hint));
 }
 
+/**
+ * Abs that move for recovery (2026-12-21, card/sheet.js WorkoutSchedule.absWeek): on a day this assigned workout is
+ * scheduled, its abs exercises may be left out (they moved to a day with a rest day either side, or don't fit this
+ * week), or another workout's abs may be added at the end under "Abs (moved here this week for recovery)". The copies
+ * carry absMoved / absHeading and the list carries absNote; the client's program (shared.workoutGroups) is never changed.
+ * Anything else (a workout they made up, a day it isn't scheduled, the switch off) comes back exactly as it went in.
+ */
+function absAdjusted_(shared, workoutName, exercises, dateStr) {
+  try {
+    if (!exercises || !shared.schedule || !shared.workoutGroups || shared.workoutGroups[workoutName] !== exercises) return exercises;
+    if (!WorkoutSchedule.scheduledOn(shared.schedule, dateStr).includes(workoutName)) return exercises;
+    const isAbs = (name) => isAbsMuscleList(resolveExerciseMuscles_(name, exerciseIndex_ || { byExact: {}, byNormalized: {} }).primary);
+    const plan = WorkoutSchedule.absWeek(shared.schedule, dateStr, isAbs);
+    const day = plan && plan.forDay(dateStr, workoutName);
+    if (!day) return exercises;
+    const drop = new Set(day.drop.map((n) => n.toLowerCase()));
+    const kept = [];
+    exercises.forEach((e) => {
+      if (drop.has(e.name.toLowerCase())) {
+        // A superset that ran into this exercise now ends at the one before it (unless this one linked on to the next).
+        if (kept.length && kept[kept.length - 1].superset && !e.superset) kept[kept.length - 1].superset = false;
+        return;
+      }
+      kept.push(Object.assign({}, e));
+    });
+    let out = kept;
+    const source = shared.workoutGroups[day.from] || [];
+    const moved = day.add
+      .map((name) => source.find((e) => e.name === name))
+      .filter(Boolean)
+      .map((e) => Object.assign({}, e, { workoutName: workoutName, absMoved: true, note: e.note }));
+    if (moved.length) {
+      if (out.length) out[out.length - 1].superset = false; // nothing of this workout's runs into the abs block
+      moved.forEach((e, i) => {
+        // Keep a superset between two abs exercises only when they were next to each other in their own workout.
+        const here = source.findIndex((x) => x.name === e.name);
+        const next = moved[i + 1] ? source.findIndex((x) => x.name === moved[i + 1].name) : -1;
+        e.superset = !!e.superset && next === here + 1;
+      });
+      moved[0].absHeading = true;
+      out = out.concat(moved);
+    }
+    out.absNote = day.note || "";
+    return out;
+  } catch (err) {
+    return exercises; // never stops a workout opening
+  }
+}
+
+/** "Abs (moved here this week for recovery)" above the first moved abs exercise; null for any other item. */
+function absHeadingFor_(item) {
+  const first = item.type === "exercise" ? item.exercise : item.type === "superset" ? item.members[0].exercise : null;
+  if (!first || !first.absHeading) return null;
+  const p = document.createElement("p");
+  p.className = "workout__abs-heading";
+  p.textContent = "Abs (moved here this week for recovery)";
+  return p;
+}
+
+/** The one line at the end of a workout whose abs moved away this week. */
+function absNoteLine_(ctx) {
+  if (!ctx.absNote) return null;
+  const p = document.createElement("p");
+  p.className = "workout__abs-note";
+  p.textContent = ctx.absNote;
+  return p;
+}
+
 function renderWorkout(shared, workoutName, exercises, opts) {
   const { clientSlug, setRows, setCol, startingWeights, exerciseNameOptions } = shared;
   const dateStr = shared.date;
   const isToday = dateStr === sydneyDateStr();
   if (shared.currentCtx) shared.currentCtx.dead = true; // whatever was on screen before is finished with
   shared.current = { workoutName, exercises, opts };
+  // Abs that move for recovery (2026-12-21): only how this day is shown and logged; the program itself never changes.
+  exercises = absAdjusted_(shared, workoutName, exercises, dateStr);
 
   els.status.hidden = true;
   els.list.innerHTML = "";
@@ -4020,6 +4109,7 @@ function renderWorkout(shared, workoutName, exercises, opts) {
     // way; the only thing this flag changes is "+ Add Exercise" offering the
     // real exercise picker instead of free text (addExerciseToWorkout_).
     isCustomWorkout: !!(opts && opts.isCustom),
+    absNote: (exercises && exercises.absNote) || "", // "Abs moved to Friday this week, so they get a day to recover."
   };
   shared.currentCtx = ctx;
   // Where they're training: picked just now (the boxing setup screen), else
@@ -5030,6 +5120,40 @@ function showPicker(shared) {
     els.pickerList.appendChild(resume);
   }
 
+  // The workouts go in their own box, so "This week" below can rebuild just them when the week changes.
+  const options = document.createElement("div");
+  options.className = "workout__picker-options";
+  els.pickerList.appendChild(options);
+  appendPickerOptions_(shared, options);
+
+  // "This week" (2026-12-21): an A/B client picks this week's A or B (and an A week's order) here, under their workouts;
+  // the Today pill and the order above follow it straight away.
+  if (!coachMode && shared.schedule && shared.schedule.ab && typeof WeekChoice !== "undefined") {
+    const pick = WeekChoice.build({
+      slug: shared.clientSlug,
+      schedule: shared.schedule,
+      apiUrl: APPS_SCRIPT_URL,
+      onChange: () => {
+        const names = WorkoutSchedule.scheduledOn(shared.schedule, sydneyDateStr());
+        shared.todayWorkouts = new Set(shared.workoutNames.filter((n) => names.includes(n)));
+        options.innerHTML = "";
+        appendPickerOptions_(shared, options);
+      },
+    });
+    if (pick) {
+      pick.classList.add("workout__weekpick");
+      pick.id = "thisWeek";
+      els.pickerList.appendChild(pick);
+      if (window.location.hash === "#thisWeek") requestAnimationFrame(() => pick.scrollIntoView({ block: "start" }));
+    }
+  }
+
+  els.pickerList.appendChild(buildLogElseSection_(shared));
+}
+
+/** The assigned workouts as buttons, today's first with a Today pill. */
+function appendPickerOptions_(shared, into) {
+  const { workoutGroups, workoutNames } = shared;
   // Scheduled-for-today first (builder order kept inside each group).
   const today = shared.todayWorkouts || new Set();
   const pickerOrder = workoutNames.filter((n) => today.has(n)).concat(workoutNames.filter((n) => !today.has(n)));
@@ -5062,10 +5186,8 @@ function showPicker(shared) {
 
     button.addEventListener("click", () => openNamedWorkout_(shared, name));
 
-    els.pickerList.appendChild(button);
+    into.appendChild(button);
   }
-
-  els.pickerList.appendChild(buildLogElseSection_(shared));
 }
 
 async function init() {
@@ -5091,14 +5213,15 @@ async function init() {
 
   try {
     BodyWeight.load(); // for the "last at this gym" hint on the review screen; never waited for, never fails
-    const [workout, sets, exerciseDefaults] = await Promise.all([
+    const [workout, sets, exerciseDefaults, , weekChoices] = await Promise.all([
       fetchWorkoutExercises(),
       fetchLoggedSets(clientSlug),
       fetchExercises(),
       GymPicker.load(), // never fails: no list still leaves Home, Park and Add my gym
+      fetchWeekChoices(), // never fails: [] = no week picked (2026-12-21)
     ]);
     sharedExercises_ = sharedExerciseNames(exerciseDefaults);
-    todaySchedule = WorkoutSchedule.fromRows(workout.rows, workout.col, clientSlug);
+    todaySchedule = WorkoutSchedule.fromRows(workout.rows, workout.col, clientSlug, weekChoices);
 
     const clientExercises = workout.rows
       .filter((r) => String(r[workout.col.client] || "").trim().toLowerCase() === clientSlug)
@@ -5188,6 +5311,7 @@ async function init() {
   );
   // Workouts the builder scheduled for today's weekday ("Days" column) go first in the picker with a Today pill (2026-11-24).
   // With A/B weeks (2026-12-18) today's workout depends on which week it is: WorkoutSchedule in sheet.js.
+  // A week picked from the "This week" control (2026-12-21) is in todaySchedule.choices, so it counts here too.
   const todayScheduled = WorkoutSchedule.scheduledOn(todaySchedule, sydneyDateStr());
   const todayWorkouts = new Set(workoutNames.filter((n) => todayScheduled.includes(n)));
   // No early return for an empty list any more (2026-11-08) — "Log
@@ -5199,7 +5323,7 @@ async function init() {
   // views or re-rendering for a new date doesn't reset it.
   const shared = {
     clientSlug, setRows, setCol, startingWeights, exerciseNameOptions, workoutNotes,
-    workoutGroups, workoutNames, todayWorkouts,
+    workoutGroups, workoutNames, todayWorkouts, schedule: todaySchedule,
     date: sydneyDateStr(), current: null, currentCtx: null, currentView: readViewPref_(),
   };
   openShared_ = shared;

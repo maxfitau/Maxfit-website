@@ -36,7 +36,7 @@ const GYM_ALWAYS_ = ["Home", "Park / outdoors"]; // always offered by the app; n
 // Changes whenever this file does, and is shown when you open the deployed
 // URL in a browser (see doGet) — the quick way to tell whether a redeploy
 // actually took, instead of guessing from behaviour.
-const BACKEND_VERSION = "2026-12-19a";
+const BACKEND_VERSION = "2026-12-21a";
 
 function getSheetByGid_(gid) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -95,7 +95,7 @@ function backfillTokens() {
  */
 function setupWorkoutSheets() {
   getOrCreateSheetByName_(EXERCISES_SHEET_NAME, ["Name", "Movement", "Body Part", "Default Starting Weight (kg)"]);
-  getOrCreateSheetByName_(WORKOUT_EXERCISES_SHEET_NAME, ["Client", "Workout Name", "Order", "Exercise", "Target Sets", "Target Reps", "Days", "Workout Order", "Exercise Notes", "Workout Notes", "Superset", "Superset Rest", "Block Type", "Work Seconds", "Rest Seconds", "Combos", "Run By", "Easier Option", "Drop Sets", "Days B", "Week A Start"]);
+  getOrCreateSheetByName_(WORKOUT_EXERCISES_SHEET_NAME, ["Client", "Workout Name", "Order", "Exercise", "Target Sets", "Target Reps", "Days", "Workout Order", "Exercise Notes", "Workout Notes", "Superset", "Superset Rest", "Block Type", "Work Seconds", "Rest Seconds", "Combos", "Run By", "Easier Option", "Drop Sets", "Days B", "Week A Start", "Days A2", "Move Abs"]);
   getOrCreateSheetByName_(LOGGED_SETS_SHEET_NAME, ["Client", "Workout Name", "Exercise", "Set Number", "Weight (kg)", "Reps", "Date", "Timestamp", "Notes", "Duration (s)", "Type", "Distance (km)", "Gym"]);
   Logger.log("Workout sheets ready.");
 }
@@ -814,6 +814,10 @@ function doPost(e) {
   }
   if (action === "setProgramWeek") {
     return withLock_(() => handleSetProgramWeek_(payload));
+  }
+  // A client picks THIS week's A or B (and an A week's order) from their own app (2026-12-21): no PIN, like saving sets.
+  if (action === "setWeekChoice") {
+    return withLock_(() => handleSetWeekChoice_(payload));
   }
   if (action === "reorderWorkouts") {
     return withLock_(() => handleReorderWorkouts_(payload));
@@ -2032,6 +2036,10 @@ function handleAssignWorkout_(payload) {
   const workoutNote = cleanNote_(payload.workoutNote, 1000);
   // A/B weeks: daysB is an array when this workout has its own B-week days, otherwise (null/missing) it runs the same every week.
   const daysBIn = cleanDaysB_(payload.daysB);
+  // Order 2 of an A week (2026-12-21): an array = this workout's days in order 2 ([] = rests then); null/missing = no change to order 2.
+  const daysA2In = cleanDaysB_(payload.daysA2);
+  // Move abs for recovery, per client: true/false sets it on all their rows; missing leaves it as it is.
+  const moveAbsIn = typeof payload.moveAbs === "boolean" ? payload.moveAbs : null;
   const thisWeek = payload.thisWeek === "B" ? "B" : payload.thisWeek === "A" ? "A" : "";
   if (!clientSlug || !workoutName || !exercises.length) {
     return jsonResponse_({ status: "error", message: "Missing client, workout name, or exercises." });
@@ -2066,13 +2074,22 @@ function handleAssignWorkout_(payload) {
     dropSets: findColumn_(header, "Drop Sets"),
     daysB: findColumn_(header, "Days B"),
     weekAStart: findColumn_(header, "Week A Start"),
+    daysA2: findColumn_(header, "Days A2"),
+    moveAbs: findColumn_(header, "Move Abs"),
   };
 
   // Does this client already train in A/B weeks? (Any of their rows has Days B.) Read before this workout's rows go.
   let clientIsAB = false;
+  let clientHasA2 = false; // any of their rows has Days A2 = they have an order 2
+  let oldA2 = ""; // this workout's own Days A2 before the save, kept when the builder sends none
   if (col.daysB >= 0 && lastRow >= 2) {
     sheet.getRange(2, 1, lastRow - 1, header.length).getValues().forEach((r) => {
-      if (String(r[col.client] || "").trim().toLowerCase() === clientSlug && String(r[col.daysB] || "").trim()) clientIsAB = true;
+      if (String(r[col.client] || "").trim().toLowerCase() !== clientSlug) return;
+      if (String(r[col.daysB] || "").trim()) clientIsAB = true;
+      if (col.daysA2 >= 0 && String(r[col.daysA2] || "").trim()) {
+        clientHasA2 = true;
+        if (!oldA2 && String(r[col.workoutName] || "").trim() === workoutName) oldA2 = String(r[col.daysA2]).trim();
+      }
     });
   }
 
@@ -2105,6 +2122,9 @@ function handleAssignWorkout_(payload) {
   // Days B for this workout: its own B days, or (the client trains A/B but this one is "same every week") the same days. Blank when the client has no B week.
   const goesAB = daysBIn !== null || clientIsAB;
   const daysBStr = !goesAB ? "" : (daysBIn !== null ? daysBIn : days).join(",") || "none";
+  // Days A2: its own order-2 days when sent; else what it had; else (the client has an order 2) the same as its A days. Only for an A/B client.
+  const goesA2 = goesAB && (daysA2In !== null || clientHasA2);
+  const daysA2Str = !goesA2 ? "" : daysA2In !== null ? daysA2In.join(",") || "none" : oldA2 || days.join(",") || "none";
 
   const newRows = exercises.map((ex, i) => {
     const row = new Array(header.length).fill("");
@@ -2116,6 +2136,7 @@ function handleAssignWorkout_(payload) {
     row[col.reps] = String((ex && ex.reps) || "").trim();
     if (col.days >= 0) row[col.days] = daysStr;
     if (col.daysB >= 0) row[col.daysB] = daysBStr;
+    if (col.daysA2 >= 0) row[col.daysA2] = daysA2Str;
     if (col.workoutOrder >= 0) row[col.workoutOrder] = workoutOrderValue;
     // The workout-level note is repeated on every row, same as Days.
     row[col.exerciseNotes] = cleanNote_(ex && ex.note, 300);
@@ -2182,6 +2203,32 @@ function handleAssignWorkout_(payload) {
       daysBRange.setValues(all.map((r) => [r[col.daysB]]));
     }
   }
+  // The client just got an order 2: their other workouts get Days A2 = their A days, so nothing vanishes from an order-2 week.
+  if (goesA2 && !clientHasA2 && col.daysA2 >= 0) {
+    const last = sheet.getLastRow();
+    const all = sheet.getRange(2, 1, last - 1, header.length).getValues();
+    let touched = false;
+    all.forEach((r) => {
+      if (String(r[col.client] || "").trim().toLowerCase() !== clientSlug || String(r[col.workoutName] || "").trim() === workoutName) return;
+      if (String(r[col.daysA2] || "").trim()) return;
+      r[col.daysA2] = String(r[col.days] || "").trim() || "none";
+      touched = true;
+    });
+    if (touched) sheet.getRange(2, col.daysA2 + 1, last - 1, 1).setValues(all.map((r) => [r[col.daysA2]]));
+  }
+  // Move abs for recovery: one value on all of the client's rows (sent), else copied from their other rows onto the new ones.
+  if (col.moveAbs >= 0) {
+    let value = moveAbsIn === null ? null : moveAbsIn ? "Y" : "N";
+    if (value === null) {
+      const last = sheet.getLastRow();
+      const who = sheet.getRange(2, col.client + 1, last - 1, 1).getValues();
+      const vals = sheet.getRange(2, col.moveAbs + 1, last - 1, 1).getValues();
+      who.forEach((r, i) => {
+        if (value === null && String(r[0] || "").trim().toLowerCase() === clientSlug && String(vals[i][0] || "").trim()) value = String(vals[i][0]).trim().toUpperCase();
+      });
+    }
+    if (value) setClientColumn_(sheet, col.moveAbs, col.client, clientSlug, value);
+  }
   // Which weeks are A: the one asked for, else the client's saved start (copied onto the new rows), else this week is A.
   if (goesAB && col.weekAStart >= 0) {
     const lastNow = sheet.getLastRow();
@@ -2203,7 +2250,7 @@ function handleAssignWorkout_(payload) {
   // lives on the Exercises tab rather than on this workout's rows.
   setHideFromProgress_(exercises.filter((ex) => ex && typeof ex.hideFromProgress === "boolean" && String(ex.name || "").trim()));
 
-  return jsonResponse_({ status: "success", notesSupported: true, supersetRestSupported: true, boxingSupported: col.blockType >= 0, dropSetsSupported: col.dropSets >= 0, progressFlagSupported: true, abWeeksSupported: col.daysB >= 0 && col.weekAStart >= 0 });
+  return jsonResponse_({ status: "success", notesSupported: true, supersetRestSupported: true, boxingSupported: col.blockType >= 0, dropSetsSupported: col.dropSets >= 0, progressFlagSupported: true, abWeeksSupported: col.daysB >= 0 && col.weekAStart >= 0, weekChoicesSupported: true, order2Supported: col.daysA2 >= 0, moveAbsSupported: col.moveAbs >= 0 });
 }
 
 // ---------------------------------------------------------------------------
@@ -2256,10 +2303,92 @@ function handleSetProgramWeek_(payload) {
   if (!clientSlug || !thisWeek) return jsonResponse_({ status: "error", message: "Missing client or week." });
   const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(WORKOUT_EXERCISES_SHEET_NAME);
   if (!sheet) return jsonResponse_({ status: "error", message: "Run setupWorkoutSheets first." });
-  const header = ensureWorkoutExercisesColumns_(sheet);
-  const anchor = weekAStartFor_(thisWeek);
-  setClientColumn_(sheet, findColumn_(header, "Week A Start"), findColumn_(header, "Client"), clientSlug, anchor);
-  return jsonResponse_({ status: "success", weekAStart: anchor });
+  ensureWorkoutExercisesColumns_(sheet);
+  // Since 2026-12-21 this changes THIS week only (a Week Choices row, the same one the client's own app writes); next Monday
+  // goes back to alternating from Week A Start, which is left as it is. An A week keeps the order already picked for it.
+  const before = weekChoiceFor_(clientSlug, mondayOfYmd_(sydneyYmd_(), 0));
+  const choice = writeWeekChoice_(clientSlug, thisWeek, thisWeek === "A" && before && before.week === "A" ? before.order : 1);
+  return jsonResponse_({ status: "success", choice: choice, weekAStart: "" });
+}
+
+// ---------------------------------------------------------------------------
+// Week Choices (2026-12-21): "this week is week B", or "this A week runs order 2", for ONE week. One row per client per
+// week; the newest set_at wins if there are more. Same kind of information as the program, so it lives in the public CRM.
+// The pages (card/sheet.js WorkoutSchedule) and Fuel (Macros.gs scheduleWeek_) read it.
+// ---------------------------------------------------------------------------
+
+const WEEK_CHOICES_SHEET_NAME = "Week Choices";
+const WEEK_CHOICES_HEADER_ = ["slug", "week_monday", "week", "order", "set_at"];
+
+function weekChoicesSheet_() {
+  const sheet = getOrCreateSheetByName_(WEEK_CHOICES_SHEET_NAME, WEEK_CHOICES_HEADER_);
+  // week_monday and set_at stay text ("2026-12-21", an ISO time), never dates Sheets reformats.
+  sheet.getRange(1, 2, Math.max(sheet.getMaxRows(), 2), 1).setNumberFormat("@");
+  sheet.getRange(1, 5, Math.max(sheet.getMaxRows(), 2), 1).setNumberFormat("@");
+  return sheet;
+}
+
+/** The newest choice for one client and week: { week, order } or null. */
+function weekChoiceFor_(clientSlug, monday) {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(WEEK_CHOICES_SHEET_NAME);
+  if (!sheet || sheet.getLastRow() < 2) return null;
+  const values = sheet.getRange(2, 1, sheet.getLastRow() - 1, 5).getValues();
+  let best = null;
+  let bestAt = "";
+  values.forEach((r) => {
+    if (String(r[0] || "").trim().toLowerCase() !== clientSlug) return;
+    const m = r[1] instanceof Date ? Utilities.formatDate(r[1], TIMEZONE, "yyyy-MM-dd") : String(r[1] || "").trim().slice(0, 10);
+    if (m !== monday) return;
+    const at = r[4] instanceof Date ? r[4].toISOString() : String(r[4] || "");
+    if (best && at < bestAt) return;
+    best = { week: String(r[2] || "").trim().toUpperCase() === "B" ? "B" : "A", order: Number(r[3]) === 2 ? 2 : 1 };
+    bestAt = at;
+  });
+  return best;
+}
+
+/** Writes this Sydney week's choice for a client (replacing the row for that week if there is one). */
+function writeWeekChoice_(clientSlug, week, order) {
+  const sheet = weekChoicesSheet_();
+  const monday = mondayOfYmd_(sydneyYmd_(), 0);
+  const row = [clientSlug, monday, week, week === "A" && order === 2 ? 2 : 1, new Date().toISOString()];
+  const last = sheet.getLastRow();
+  let target = -1;
+  if (last >= 2) {
+    sheet.getRange(2, 1, last - 1, 2).getValues().forEach((r, i) => {
+      const m = r[1] instanceof Date ? Utilities.formatDate(r[1], TIMEZONE, "yyyy-MM-dd") : String(r[1] || "").trim().slice(0, 10);
+      if (String(r[0] || "").trim().toLowerCase() === clientSlug && m === monday) target = i + 2;
+    });
+  }
+  if (target < 0) target = last + 1;
+  sheet.getRange(target, 1, 1, 5).setValues([row]);
+  return { slug: row[0], week_monday: row[1], week: row[2], order: row[3], set_at: row[4] };
+}
+
+/**
+ * The client's own app: { clientSlug, week: "A"|"B", order: 1|2 } for THIS week. No PIN, the same as saving their sets
+ * (the card link is who they are). Only for an A/B client; order 2 only when their program has one.
+ */
+function handleSetWeekChoice_(payload) {
+  const clientSlug = String(payload.clientSlug || "").trim().toLowerCase();
+  const week = payload.week === "B" ? "B" : payload.week === "A" ? "A" : "";
+  if (!clientSlug || !week) return jsonResponse_({ status: "error", message: "Missing client or week." });
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(WORKOUT_EXERCISES_SHEET_NAME);
+  if (!sheet || sheet.getLastRow() < 2) return jsonResponse_({ status: "error", message: "Your program doesn't have A and B weeks." });
+  const header = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+  const col = { client: findColumn_(header, "Client"), daysB: findColumn_(header, "Days B"), daysA2: findColumn_(header, "Days A2") };
+  let isAB = false;
+  let hasA2 = false;
+  if (col.client >= 0 && col.daysB >= 0) {
+    sheet.getRange(2, 1, sheet.getLastRow() - 1, header.length).getValues().forEach((r) => {
+      if (String(r[col.client] || "").trim().toLowerCase() !== clientSlug) return;
+      if (String(r[col.daysB] || "").trim()) isAB = true;
+      if (col.daysA2 >= 0 && String(r[col.daysA2] || "").trim()) hasA2 = true;
+    });
+  }
+  if (!isAB) return jsonResponse_({ status: "error", message: "Your program doesn't have A and B weeks." });
+  const order = week === "A" && hasA2 && Number(payload.order) === 2 ? 2 : 1;
+  return jsonResponse_({ status: "success", choice: writeWeekChoice_(clientSlug, week, order) });
 }
 
 /**
@@ -2715,6 +2844,9 @@ function ensureWorkoutExercisesColumns_(sheet) {
     "Drop Sets",
     // A/B training weeks (2026-12-18): Days B = the days in a B week ("none" = rests that week); Week A Start = a date in an A week, weeks alternate from there.
     "Days B", "Week A Start",
+    // Picking the week, and a second A-week order (2026-12-21): Days A2 = the days of an A week run in order 2
+    // (blank on every row = no order 2); Move Abs = "Y"/"N" (blank = on for an A/B client): abs move for recovery.
+    "Days A2", "Move Abs",
   ]);
 }
 

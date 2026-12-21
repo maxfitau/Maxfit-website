@@ -64,6 +64,7 @@
 <link rel="stylesheet" href="ds.css?v=20261213a" />
 <link rel="stylesheet" href="home.css?v=20261211c" />
 <link rel="stylesheet" href="fuel.css?v=20261218a" />
+<link rel="stylesheet" href="week-choice.css?v=20261221a" />
 </head>
 <body>
 
@@ -104,7 +105,10 @@
         <p class="home__today-line">
           <span class="home__done" id="todayDone" hidden><span data-icon="circle-check"></span>Done today</span>
           <span class="home__today-meta" id="todayMeta"></span>
+          <!-- "Week B": opens the "This week" control below (2026-12-21, card/week-choice.js). Only for A/B clients. -->
+          <button class="home__week-btn" id="todayWeek" type="button" aria-expanded="false" aria-controls="todayWeekPanel" hidden></button>
         </p>
+        <div class="home__week-panel" id="todayWeekPanel" hidden></div>
         <a class="btn btn--primary home__start" id="todayBtn" href="../workout/">
           <span id="todayBtnText">Start workout</span>
           <span data-icon="arrow-right"></span>
@@ -267,9 +271,10 @@
 <!-- Icons and the app shell first: app.js asks the shell whether a workout is part-way through. -->
 <script src="icons.js?v=20261210c" defer></script>
 <script src="bottom-nav.js?v=20261210c" defer></script>
-<script src="sheet.js?v=20261218a" defer></script>
+<script src="sheet.js?v=20261221a" defer></script>
+<script src="week-choice.js?v=20261221a" defer></script>
 <script src="tour.js?v=20261210c" defer></script>
-<script src="app.js?v=20261219a" defer></script>
+<script src="app.js?v=20261221a" defer></script>
 <script src="macros-core.js?v=20261218a" defer></script>
 <script src="macros-api.js?v=20261029a" defer></script>
 <script src="week.js?v=20261210c" defer></script>

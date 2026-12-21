@@ -223,6 +223,8 @@ const els = {
   todayTitle: document.getElementById("todayTitle"),
   todayDone: document.getElementById("todayDone"),
   todayMeta: document.getElementById("todayMeta"),
+  todayWeek: document.getElementById("todayWeek"),
+  todayWeekPanel: document.getElementById("todayWeekPanel"),
   todayBtn: document.getElementById("todayBtn"),
   todayBtnText: document.getElementById("todayBtnText"),
   coachRow: document.getElementById("coachRow"),
@@ -508,7 +510,7 @@ async function assignedWorkoutSummary_(clientSlug) {
   if (!clientSlug) return { count: 0, names: [], todayName: null, counts: {} };
   let restDay = false;
   try {
-    const { rows, col } = await fetchWorkoutExercises();
+    const [{ rows, col }, weekChoices] = await Promise.all([fetchWorkoutExercises(), fetchWeekChoices()]);
     if (col.client < 0) return { count: 0, names: [], todayName: null, counts: {} };
     const mine = rows.filter((r) => String(r[col.client] || "").trim().toLowerCase() === clientSlug);
     const names = [
@@ -522,8 +524,10 @@ async function assignedWorkoutSummary_(clientSlug) {
     // A/B weeks (2026-12-18): which workouts run today depends on which week it is; see WorkoutSchedule in sheet.js.
     let todayName = null;
     let week = null;
+    let schedule = null;
     if (col.days >= 0) {
-      const schedule = WorkoutSchedule.fromRows(rows, col, clientSlug);
+      // A week picked from the "This week" control (2026-12-21) comes in with weekChoices.
+      schedule = WorkoutSchedule.fromRows(rows, col, clientSlug, weekChoices);
       const today = WorkoutSchedule.today();
       week = WorkoutSchedule.weekOn(schedule, today);
       const scheduledToday = names.filter((name) => WorkoutSchedule.scheduledOn(schedule, today).includes(name));
@@ -539,7 +543,7 @@ async function assignedWorkoutSummary_(clientSlug) {
       counts[name] = (counts[name] || 0) + 1;
     });
 
-    return { count: mine.length, names, todayName, counts, restDay, week };
+    return { count: mine.length, names, todayName, counts, restDay, week, schedule };
   } catch (err) {
     return { count: 0, names: [], todayName: null, counts: {} };
   }
@@ -645,10 +649,55 @@ function setToday_(opts) {
 
 const pluralEx_ = (n) => `${n} exercise${n === 1 ? "" : "s"}`;
 
+/**
+ * "Week B" on the Today card (2026-12-21): for a client with A and B weeks it's a button that opens the "This week"
+ * control (card/week-choice.js) right under it. Picking there redraws this card from the same program at once.
+ */
+function paintWeekButton_(data, summary) {
+  const btn = els.todayWeek;
+  const panel = els.todayWeekPanel;
+  if (!btn || !panel) return;
+  const show = !!(summary && summary.week && summary.schedule && typeof WeekChoice !== "undefined");
+  btn.hidden = !show;
+  if (!show) {
+    panel.hidden = true;
+    return;
+  }
+  const today = WorkoutSchedule.today();
+  const order = WorkoutSchedule.orderOn(summary.schedule, today);
+  const labels = order === 2 ? WeekChoice.orderLabels(summary.schedule) : null;
+  btn.textContent = `Week ${summary.week}` + (labels ? `, ${labels[1].toLowerCase()}` : "");
+  btn.setAttribute("aria-label", `This is week ${summary.week}. Change this week`);
+  btn.onclick = () => {
+    const open = panel.hidden;
+    panel.hidden = !open;
+    btn.setAttribute("aria-expanded", String(open));
+    if (!open) return;
+    panel.innerHTML = "";
+    const pick = WeekChoice.build({
+      slug: data.clientSlug,
+      schedule: summary.schedule,
+      apiUrl: BOOKING_API_URL,
+      onChange: () => {
+        const day = WorkoutSchedule.today();
+        const names = WorkoutSchedule.scheduledOn(summary.schedule, day);
+        const scheduledToday = summary.names.filter((n) => names.includes(n));
+        summary.week = WorkoutSchedule.weekOn(summary.schedule, day);
+        summary.todayName = scheduledToday.length === 1 ? scheduledToday[0] : null;
+        summary.restDay = !scheduledToday.length && WorkoutSchedule.hasDays(summary.schedule);
+        renderToday_(data, summary);
+      },
+    });
+    if (pick) panel.appendChild(pick);
+  };
+}
+
 /** The big "Today" card: which workout, how many exercises, and one button into it. */
 async function renderToday_(data, workoutSummary) {
+  paintWeekButton_(data, workoutSummary);
   const { count: assignedCount, names: workoutNames, todayName, counts, restDay, week } = workoutSummary;
-  const weekTag = week ? ` · Week ${week}` : "";
+  // The week letter is its own button now (2026-12-21), so it isn't repeated in the line's text.
+  const weekTag = week && els.todayWeek ? "" : week ? ` · Week ${week}` : "";
   const href = `../workout/?id=${encodeURIComponent(data.clientSlug)}`;
   const named = (name) => `${href}&workout=${encodeURIComponent(name)}`;
 

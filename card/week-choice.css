@@ -1,0 +1,66 @@
+/* "This week" control (2026-12-21, card/week-choice.js): Week A / Week B, and an A week's order. Colours are ds.css tokens only. */
+.weekpick {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 16px;
+  margin: 0 0 16px;
+  display: grid;
+  gap: 12px;
+  color: var(--text);
+  font-family: var(--font-body);
+}
+.weekpick__head { display: flex; align-items: center; justify-content: space-between; }
+.weekpick__title { margin: 0; font-size: 18px; font-weight: 700; }
+.weekpick__seg { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.weekpick__opt {
+  min-height: 48px;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text);
+  font: 600 16px/1.2 var(--font-body);
+  padding: 8px 12px;
+  cursor: pointer;
+}
+.weekpick__opt.is-on { background: var(--red); border-color: var(--red); color: var(--on-red); }
+.weekpick__opt:focus-visible, .weekpick__yes:focus-visible, .weekpick__no:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.weekpick__confirm { border: 1.5px solid var(--red); border-radius: var(--radius-sm); padding: 12px; display: grid; gap: 12px; }
+.weekpick__confirm-text { margin: 0; font-size: 16px; line-height: 1.4; }
+.weekpick__confirm-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.weekpick__yes, .weekpick__no { min-height: 48px; font-size: 16px; width: 100%; justify-content: center; }
+.weekpick__days { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.weekpick__day { display: grid; grid-template-columns: 64px 1fr; gap: 8px; padding: 6px 0; font-size: 16px; line-height: 1.3; }
+.weekpick__day.is-newweek { border-top: 1px solid var(--border); margin-top: 4px; padding-top: 8px; }
+.weekpick__dow { color: var(--text-2); font-weight: 600; }
+.weekpick__day.is-today .weekpick__dow { color: var(--red-text, var(--red)); }
+.weekpick__day.is-rest .weekpick__what { color: var(--text-2); }
+.weekpick__note, .weekpick__msg { margin: 0; font-size: 16px; color: var(--text-2); line-height: 1.4; }
+.weekpick__msg { color: var(--text); }
+
+/* Home Today card: the "Week B" part of the meta line opens the control (card/app.js). */
+.home__week-btn {
+  min-height: 48px;
+  min-width: 48px;
+  padding: 0 4px;
+  margin: -12px 0;
+  background: none;
+  border: 0;
+  color: var(--text);
+  font: 600 16px/1 var(--font-body);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.home__week-panel { margin-top: 12px; }
+.home__week-panel .weekpick { margin: 0; }
+
+/* The workout buttons' own box, laid out like the list it sits in. */
+.workout__picker-options { display: flex; flex-direction: column; gap: var(--s2, 8px); }
+.workout__picker-options:empty { display: none; }
+.workout__weekpick { margin: 8px 0; }
+
+/* Abs that move for recovery (2026-12-21, workout/app.js absAdjusted_): a small heading over abs moved into this workout,
+   and one line at the end of a workout whose abs moved away. */
+.workout__abs-heading { margin: 16px 0 8px; font: 700 16px/1.3 var(--font-body); color: var(--text); }
+.workout__abs-note { margin: 12px 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); font-size: 16px; line-height: 1.4; color: var(--text); }

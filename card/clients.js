@@ -78,9 +78,9 @@
 
   /** This client's workouts in builder order, with the one scheduled for today first (same rule as check-in and the card). */
   async function loadWorkouts(slug) {
-    const { rows, col } = await fetchWorkoutExercises();
+    const [{ rows, col }, weekChoices] = await Promise.all([fetchWorkoutExercises(), fetchWeekChoices()]);
     const groups = new Map();
-    const schedule = WorkoutSchedule.fromRows(rows, col, slug);
+    const schedule = WorkoutSchedule.fromRows(rows, col, slug, weekChoices); // a week the client picked counts (2026-12-21)
     const scheduledNames = WorkoutSchedule.scheduledOn(schedule, WorkoutSchedule.today());
     for (const r of rows) {
       if (String(r[col.client] || "").trim().toLowerCase() !== slug) continue;
