@@ -103,9 +103,20 @@
 
   const whole = (n) => Math.round(Number(n) || 0).toLocaleString("en-AU");
 
+  /**
+   * The numbers that count today (2026-12-21): the server's per-day map (rest days, cardio, weekly balance), else
+   * today's dayTargets, else the main targets. Before, this always showed the main (training-day) numbers, so a rest
+   * day looked high on Home.
+   */
+  function goalOf(me) {
+    const today = MacroCore.sydneyDate();
+    const p = (me.dayPlan && me.dayPlan[today]) || (me.day && me.day.date === today && me.dayTargets) || null;
+    return p && p.kcal > 0 ? Object.assign({}, me.targets || {}, p) : me.targets;
+  }
+
   function paint(me) {
     if (!box || !me || !me.day) return;
-    const g = me.targets;
+    const g = goalOf(me);
     const t = me.day.totals;
     const hide = Boolean(me.member && me.member.hide_kcal);
     const head = `<div class="section-head"><h2>Nutrition</h2><a href="#fuel">Today ${MaxSvg("chevron-right", 18)}</a></div>`;
@@ -158,8 +169,8 @@
     try {
       const saved = JSON.parse(localStorage.getItem(CACHE_KEY) || "null");
       if (saved && saved.data && saved.id === who.id) {
-        // Yesterday's copy keeps the targets but starts today empty.
-        paint(saved.date === today ? saved.data : Object.assign({}, saved.data, { day: { entries: [], totals: MacroCore.sumTotals([]) } }));
+        // Yesterday's copy keeps the targets (and its per-day map, which already has today) but starts today empty.
+        paint(saved.date === today ? saved.data : Object.assign({}, saved.data, { dayTargets: null, day: { date: today, entries: [], totals: MacroCore.sumTotals([]) } }));
       }
     } catch (err) {
       // No saved copy: it appears when the server answers.

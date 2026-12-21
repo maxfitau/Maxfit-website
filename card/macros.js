@@ -96,6 +96,12 @@
     chatId: 0,
     openGroups: new Set(), // logged meals (more than one food) shown opened out, by group key
     dayTargets: null,
+    dayTargetsDate: null, // the date dayTargets was worked out for
+    dayPlan: null, // 2026-12-21: { date: what counts that day } from last Monday to a week ahead (server's dayPlanFor_)
+    weekLine: null, // { eaten, target, weekStart }: this week so far against the week's own targets
+    cardio: [], // cardio sessions from last Monday on: { id, date, activity, zone, minutes, kcal }
+    cardioKg: null, // the weigh-in cardio estimates use (exempt members only)
+    versions: { backend: "", core: "" }, // the live Fuel backend and its MacrosCore.gs, for the line at the bottom of Settings
     restPlan: null,
     awaitingUpgrade: false,
     weightTrend: null, // { kg, date, change7 } from the server
@@ -285,6 +291,12 @@
     state.member = data.member;
     state.targets = data.targets;
     state.dayTargets = data.dayTargets || null; // what counts on the day shown (rest day, one-day change), else null
+    state.dayTargetsDate = data.day ? data.day.date : state.viewDate;
+    state.dayPlan = data.dayPlan || null;
+    state.weekLine = data.weekLine || null;
+    state.cardio = data.cardio || [];
+    state.cardioKg = data.cardioKg || null;
+    state.versions = { backend: String(data.version || ""), core: String(data.coreVersion || "") };
     state.restPlan = data.restPlan || null;
     state.day = data.day;
     state.recent = data.recent || [];
@@ -434,6 +446,14 @@
       const data = await MacroApi.call("getDay", { date: next });
       if (state.viewDate === next) {
         state.day = data.day;
+        // 2026-12-21: the day's own numbers too (before, the ring kept the first day's numbers on every day).
+        if (data.dayTargets !== undefined) {
+          state.dayTargets = data.dayTargets || null;
+          state.dayTargetsDate = next;
+        }
+        (data.cardio || []).forEach((c) => {
+          if (!state.cardio.some((x) => x.id === c.id)) state.cardio.push(c);
+        });
         render();
       }
     } catch (err) {
@@ -500,17 +520,63 @@
 
   /** The numbers the shown day is judged against: a rest day or one-day change if there is one, else the main targets. */
   function goalNow() {
-    const d = state.dayTargets;
+    const d = planOn(state.viewDate);
     return d && d.kcal > 0 ? Object.assign({}, state.targets || {}, d) : state.targets;
   }
 
-  /** "Rest day" / "Training day · today only" next to the numbers, when they differ from the usual. */
+  /**
+   * What counts on a date (2026-12-21): the server's per-day map first (so every day in the week strip has its own
+   * numbers, and tomorrow's first open is right before the server answers), else dayTargets if it's for that date.
+   */
+  function planOn(date) {
+    const p = state.dayPlan && state.dayPlan[date];
+    if (p) return p;
+    return state.dayTargets && state.dayTargetsDate === date ? state.dayTargets : null;
+  }
+
+  /** Takes the numbers a save sent back: the day shown, the per-day map and the week line. */
+  function applyPlan(data) {
+    if (!data) return;
+    if (data.dayPlan) state.dayPlan = data.dayPlan;
+    if (data.weekLine) state.weekLine = data.weekLine;
+    if (data.cardio) state.cardio = data.cardio;
+    if (data.dayTargets !== undefined) {
+      state.dayTargets = data.dayTargets || null;
+      state.dayTargetsDate = state.viewDate;
+    }
+  }
+
+  /**
+   * The tags under the ring: what kind of day it is and why ("Training day · Upper · week B", "Rest day · week B"),
+   * cardio added, and the weekly balance (tap for how it works). Calories hidden: no numbers in them.
+   */
   function dayTagHtml() {
-    const d = state.dayTargets;
+    const d = planOn(state.viewDate);
     if (!d) return "";
-    if (d.type === "base") return state.restPlan ? `<p class="fx-daytag">Training day</p>` : ""; // with a rest plan, say which kind of day this is
-    const name = d.type === "rest" ? "Rest day" : d.label || "Changed for today";
-    return `<p class="fx-daytag">${esc(name)}${d.type === "custom" ? " · today only" : ""}</p>`;
+    const tags = [];
+    const week = d.week ? ` · week ${esc(d.week)}` : "";
+    if (d.type === "custom") tags.push(`<p class="fx-daytag">${esc(d.label || "Changed for today")} · today only</p>`);
+    else if (d.type === "rest") tags.push(`<p class="fx-daytag">Rest day${week}</p>`);
+    else if (state.restPlan || d.cardio_kcal || d.balance) {
+      const what = d.workouts && d.workouts.length ? ` · ${esc(d.workouts.join(" + "))}` : "";
+      tags.push(`<p class="fx-daytag">Training day${what}${week}</p>`);
+    }
+    if (d.cardio_kcal > 0) tags.push(`<p class="fx-daytag">${hideKcal() ? "Cardio added" : `+${int(d.cardio_kcal)} kcal cardio`}</p>`);
+    if (d.balance && isToday() && !hideKcal()) {
+      const delta = Number(d.balance.delta) || 0;
+      const text = delta ? `Weekly balance ${delta > 0 ? "+" : "−"}${int(Math.abs(delta))} kcal` : "Weekly balance on";
+      tags.push(`<button class="fx-daytag fx-daytag--btn" type="button" data-act="balance-info">${text}</button>`);
+    }
+    return tags.length ? `<div class="fx-daytags">${tags.join("")}</div>` : "";
+  }
+
+  /** "This week: 9,840 of 15,750 kcal" under the week strip: tracking only, for anyone without the weekly balance on. */
+  function weekLineHtml() {
+    const w = state.weekLine;
+    if (!w || !(w.target > 0) || hideKcal() || state.viewDate < w.weekStart) return "";
+    const today = planOn(MacroCore.sydneyDate());
+    if (today && today.balance) return "";
+    return `<p class="fx-weekline">This week: <b class="num">${int(w.eaten)}</b> of ${int(w.target)} kcal</p>`;
   }
 
   /** The title row, week strip and today's numbers. `skeleton` draws the same shapes empty while the day loads, so nothing jumps when it arrives. */
@@ -572,6 +638,7 @@
         </label>
       </header>
       ${weekStripHtml(skeleton)}
+      ${skeleton ? "" : weekLineHtml()}
       <section class="panel fx-summary" aria-label="${isToday() ? "Today" : esc(dayText(state.viewDate, { weekday: "long" }))}'s total">
         <div class="fx-ring" data-frac="${Math.min(1, frac).toFixed(4)}">
           <svg viewBox="0 0 160 160" aria-hidden="true">
@@ -583,7 +650,8 @@
         ${side}
       </section>
       ${skeleton ? "" : dayTagHtml()}
-      <section class="panel fx-macros" aria-label="Protein, carbohydrates and fat">${macros}</section>`;
+      <section class="panel fx-macros" aria-label="Protein, carbohydrates and fat">${macros}</section>
+      ${skeleton ? "" : cardioPanelHtml()}`;
   }
 
   /** Moves the ring and bars from where they were drawn to their real values (CSS animates it). */
@@ -1114,7 +1182,175 @@
     }
     else if (act === "targets") openTargets();
     else if (act === "plans") openUpsell();
+    else if (act === "balance-info") openBalanceInfo();
+    else if (act === "cardio-add") openCardio();
+    else if (act === "cardio-del") removeCardio(btn.dataset.id);
   });
+
+  // ---------------------------------------------------------------------------
+  // Cardio (2026-12-21, Max: "a cardio slider... I played touch footy for 45 minutes on a training day, that should give
+  // me a little more leniency"). It lives in Fuel, not Train, because it changes Fuel's numbers and Fuel's sheet is the
+  // private one. Everyone can log a session; only members exempt from the scope-of-practice limits get an estimate
+  // added to that day's target (MacroCore.cardioKcal, worked out on the server from their latest weigh-in).
+  // ---------------------------------------------------------------------------
+  const CARDIO_ACTIVITIES = ["Touch footy", "Run", "Bike", "Swim", "Walk", "Boxing", "Sport", "Other"];
+
+  function cardioOn(date) {
+    return (state.cardio || []).filter((c) => c.date === date);
+  }
+
+  /** The Cardio panel under the macro bars: the day's sessions and "Add cardio" (today and the 7 days before only). */
+  function cardioPanelHtml() {
+    const today = MacroCore.sydneyDate();
+    if (state.viewDate < MacroCore.addDays(today, -7)) return "";
+    const list = cardioOn(state.viewDate);
+    const extraOn = scopeExempt() && !hideKcal();
+    const rows = list
+      .map((c) => {
+        const z = MacroCore.CARDIO_ZONES[c.zone - 1];
+        return `<li class="fx-cardio__row">
+          <span class="fx-cardio__what"><b>${esc(c.activity)}</b><span>${int(c.minutes)} min · ${esc(z ? z.name : "Zone " + c.zone)}${extraOn && c.kcal > 0 ? ` · +${int(c.kcal)} kcal` : ""}</span></span>
+          <button class="fx-cardio__del" type="button" data-act="cardio-del" data-id="${esc(c.id)}" aria-label="Remove ${esc(c.activity)}">${MaxSvg("x", 22)}</button>
+        </li>`;
+      })
+      .join("");
+    return `<section class="panel fx-cardio" aria-label="Cardio">
+      <div class="fx-cardio__head"><h2>Cardio</h2>
+        <button class="fx-cardio__add" type="button" data-act="cardio-add">${MaxSvg("plus", 20)} Add cardio</button></div>
+      ${rows ? `<ul class="fx-cardio__list">${rows}</ul>` : `<p class="fx-cardio__empty">Played sport or did some cardio? Add it here.</p>`}
+    </section>`;
+  }
+
+  /** The "Log cardio" sheet: what, how long (slider and steppers), how hard (zone slider), with a live estimate. */
+  function openCardio() {
+    const date = state.viewDate;
+    const extraOn = scopeExempt() && !hideKcal();
+    const zoneTicks = MacroCore.CARDIO_ZONES.map((z) => `<span>${z.zone}</span>`).join("");
+    openSheet(
+      `<h2 class="fuel-sheet__title" id="fuelSheetTitle">Log cardio</h2>
+       <p class="tg-info">${isToday() ? "For today." : `For ${esc(dayText(date, { weekday: "long", day: "numeric", month: "long" }))}.`}</p>
+       <p class="card__label">What was it?</p>
+       <div class="rm-days cd-acts">${CARDIO_ACTIVITIES.map((a, i) => `<button class="rm-day" type="button" data-cd-act="${esc(a)}" aria-pressed="${i === 0}">${esc(a)}</button>`).join("")}</div>
+       <input class="fuel-input cd-name" data-cd-name type="text" maxlength="40" value="${esc(CARDIO_ACTIVITIES[0])}" aria-label="Activity name" hidden />
+       <p class="card__label">How long?</p>
+       <div class="cd-mins">
+         <button class="cd-step" type="button" data-cd-step="-5" aria-label="5 minutes less">−</button>
+         <b class="num cd-mins__num" data-cd-mins-text>45 min</b>
+         <button class="cd-step" type="button" data-cd-step="5" aria-label="5 minutes more">+</button>
+       </div>
+       <input class="cd-range" data-cd-mins type="range" min="5" max="180" step="5" value="45" aria-label="Minutes" />
+       <p class="card__label">How hard?</p>
+       <input class="cd-range cd-range--zone" data-cd-zone type="range" min="1" max="5" step="1" value="3" aria-label="Intensity zone" />
+       <div class="cd-ticks" aria-hidden="true">${zoneTicks}</div>
+       <p class="cd-zone" data-cd-zone-text></p>
+       <p class="tg-info cd-est" data-cd-est></p>
+       <p class="fuel-error" data-cd-err hidden></p>
+       <button class="fuel-btn" type="button" data-cd-save>Save cardio</button>
+       <button class="fuel-btn fuel-btn--quiet" type="button" data-close>Cancel</button>`,
+      (body) => {
+        const name = body.querySelector("[data-cd-name]");
+        const mins = body.querySelector("[data-cd-mins]");
+        const minsText = body.querySelector("[data-cd-mins-text]");
+        const zone = body.querySelector("[data-cd-zone]");
+        const zoneText = body.querySelector("[data-cd-zone-text]");
+        const est = body.querySelector("[data-cd-est]");
+        const err = body.querySelector("[data-cd-err]");
+        const acts = Array.from(body.querySelectorAll("[data-cd-act]"));
+        const paint = () => {
+          const m = Number(mins.value);
+          const z = MacroCore.CARDIO_ZONES[Number(zone.value) - 1];
+          minsText.textContent = `${m} min`;
+          zoneText.innerHTML = `<b>${esc(z.name)}</b>: ${esc(z.feel)}`;
+          if (!scopeExempt()) est.textContent = "Saved for your own records. It doesn't change your daily targets.";
+          else if (!extraOn) est.textContent = "Fuel adds a little to this day's targets for it.";
+          else if (!(state.cardioKg > 0)) est.textContent = "Weigh in once and Fuel can add an estimate for cardio to your targets.";
+          else est.textContent = `Adds about ${int(MacroCore.cardioKcal({ zone: z.zone, minutes: m }, state.cardioKg))} kcal to this day's target. An estimate from the zone, the time and your latest weigh-in.`;
+        };
+        acts.forEach((b) =>
+          b.addEventListener("click", () => {
+            acts.forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+            const other = b.dataset.cdAct === "Other";
+            name.hidden = !other;
+            name.value = other ? "" : b.dataset.cdAct;
+            if (other) name.focus();
+          })
+        );
+        body.querySelectorAll("[data-cd-step]").forEach((b) =>
+          b.addEventListener("click", () => {
+            mins.value = String(Math.min(180, Math.max(5, Number(mins.value) + Number(b.dataset.cdStep))));
+            paint();
+          })
+        );
+        mins.addEventListener("input", paint);
+        zone.addEventListener("input", paint);
+        paint();
+        body.querySelector("[data-cd-save]").addEventListener("click", async (e) => {
+          const btn = e.currentTarget;
+          const activity = name.value.trim() || "Cardio";
+          btn.disabled = true;
+          btn.textContent = "Saving…";
+          try {
+            const data = await MacroApi.call("cardioSave", { date: date, activity: activity, zone: Number(zone.value), minutes: Number(mins.value) });
+            if (state.viewDate === date) applyPlan(data);
+            else if (data.cardio) state.cardio = data.cardio;
+            closeSheet();
+            render();
+            toast(data.noWeight ? `${activity} saved. Weigh in so Fuel can add it to your targets.` : `${activity} saved`);
+          } catch (err2) {
+            btn.disabled = false;
+            btn.textContent = "Save cardio";
+            err.textContent = err2.message;
+            err.hidden = false;
+          }
+        });
+      }
+    );
+  }
+
+  /** Removes one session, with Undo (it's saved again as it was). */
+  async function removeCardio(id) {
+    const c = (state.cardio || []).find((x) => x.id === id);
+    if (!c) return;
+    const date = state.viewDate;
+    try {
+      const data = await MacroApi.call("cardioDelete", { cardio_id: id, date: date });
+      if (state.viewDate === date) applyPlan(data);
+      render();
+      toast(`Removed ${c.activity}`, async () => {
+        try {
+          const back = await MacroApi.call("cardioSave", { date: c.date, activity: c.activity, zone: c.zone, minutes: c.minutes });
+          if (state.viewDate === date) applyPlan(back);
+          render();
+        } catch (err2) {
+          toast(err2.message);
+        }
+      });
+    } catch (err) {
+      toast(err.message);
+    }
+  }
+
+  /** What the weekly balance tag means, in plain numbers. Neutral words only. */
+  function openBalanceInfo() {
+    const d = planOn(MacroCore.sydneyDate());
+    const b = d && d.balance;
+    if (!b) return;
+    const today = MacroCore.sydneyDate();
+    const monday = MacroCore.mondayOf(today);
+    const dayName = (ymd) => dayText(ymd, { weekday: "long" });
+    const before =
+      today === monday
+        ? "It's Monday, so the week starts fresh: today is your normal number."
+        : `This week: ${int(b.weekEatenBefore)} kcal eaten ${today === MacroCore.addDays(monday, 1) ? "Monday" : `Monday to ${esc(dayName(MacroCore.addDays(today, -1)))}`}, of ${int(b.weekTarget)} for the whole week. Days with nothing logged count as on target.`;
+    const after = today === monday ? "" : `<p class="tg-info">The rest is spread over ${today === MacroCore.addDays(monday, 6) ? "today" : `${esc(dayName(today))} to Sunday`}, never more than 10% off a normal day. Today is ${int(b.adjusted)} kcal instead of ${int(b.base)}.</p>`;
+    openSheet(
+      `<h2 class="fuel-sheet__title" id="fuelSheetTitle">Weekly balance</h2>
+       <p class="tg-info">${before}</p>
+       ${after}
+       <p class="tg-info">Each day still counts as a green day against its own normal number. You can switch this off in Settings, Your targets.</p>
+       <button class="fuel-btn fuel-btn--quiet" type="button" data-close>Close</button>`
+    );
+  }
 
   // ---------------------------------------------------------------------------
   // Snack ideas (free, no AI). Rebuilt 2026-10-29 for scope of practice:
@@ -3013,9 +3249,21 @@
         if (m.proposal) return `<div class="fuel-msg">${esc(m.content).replace(/\n/g, "<br>")}${proposalHtml(m)}${rememberHtml(m)}</div>`;
         return `<div class="fuel-msg${m.error ? " fuel-msg--error" : ""}">${esc(m.content).replace(/\n/g, "<br>")}${
           m.error || scopeExempt() ? "" : `<span class="fuel-msg__guide">${esc(GUIDANCE_LINE)}</span>`
-        }${rememberHtml(m)}</div>`;
+        }${manualTargetsHtml(m)}${rememberHtml(m)}</div>`;
       })
       .join("");
+  }
+
+  /**
+   * Under a copilot reply that offered new numbers but couldn't attach them, even after one retry on the server
+   * (2026-12-21): where to set them by hand, with a button that opens that part of Your targets.
+   */
+  function manualTargetsHtml(m) {
+    if (!m.manualTargets) return "";
+    return `<div class="fuel-manual">
+      <p>To set these yourself: Settings → Your targets → Different on rest days.</p>
+      <button class="fuel-btn fuel-btn--ghost" type="button" data-manual-targets>Open Your targets</button>
+    </div>`;
   }
 
   /** Under a copilot reply that said something worth keeping: the note it suggests, with Save. Nothing is saved until they tap. */
@@ -3053,6 +3301,15 @@
       </form></div>`;
   }
 
+  /** "Training days 2,650 kcal · rest days 2,250 kcal (follows your program)" after applying a rest plan (2026-12-21); "" for anything else. */
+  function restPlanLine(t) {
+    if (!t || t.applies_to === "today" || !t.rest || t.rest.clear) return "";
+    const days = t.rest.days || t.rest.weekdays || [];
+    const which = days.indexOf("schedule") >= 0 ? "follows your program" : `on ${days.map((d) => d.charAt(0).toUpperCase() + d.slice(1)).join(", ")}`;
+    if (hideKcal()) return `Training days ${int(t.protein_g)}g protein · rest days ${int(t.rest.protein_g)}g protein (${which})`;
+    return `Training days ${int(t.kcal)} kcal · rest days ${int(t.rest.kcal)} kcal (${which})`;
+  }
+
   /** The copilot's suggested targets next to today's, with Apply. Nothing changes until it's tapped. */
   function proposalHtml(m) {
     const p = m.proposal;
@@ -3077,7 +3334,7 @@
     const rest = p.rest && !p.rest.clear ? p.rest : null;
     const title = today ? `${esc(p.label || "Today")} · today only` : rest ? "Training days" : "Suggested daily targets";
     let body = list(p, m.applied ? m.was : cur);
-    if (rest) body += `<p class="fuel-proposal__title">Rest days · ${rest.days.map((d) => DAY_NAMES[d] || d).join(", ")}</p>${list(rest, null)}`;
+    if (rest) body += `<p class="fuel-proposal__title">Rest days · ${rest.days.indexOf("schedule") >= 0 ? "follows your program" : rest.days.map((d) => DAY_NAMES[d] || d).join(", ")}</p>${list(rest, null)}`;
     else if (p.rest && p.rest.clear) body += `<p class="fuel-proposal__goal">Also removes your separate rest-day numbers.</p>`;
     let goal = "";
     if (p.change_goal) {
@@ -3230,7 +3487,8 @@
             Object.assign(pending, { pending: false, content: data.reply });
             if (data.proposal) Object.assign(pending, { proposal: data.proposal, id: ++state.chatId });
             if (data.remember) Object.assign(pending, { remember: data.remember, id: pending.id || ++state.chatId });
-            else if (data.proposalDropped) pending.content += "\n\n(I can't suggest those numbers here. Fuel's safety checks stop changes that are too low or too big in one step.)";
+            if (data.manualTargets && !data.proposal) pending.manualTargets = true;
+            if (data.proposalDropped) pending.content += "\n\n(I can't suggest those numbers here. Fuel's safety checks stop changes that are too low or too big in one step.)";
             setAiToday(data.aiToday);
             const left = body.querySelector("[data-chat-left]");
             if (left) left.textContent = aiLeftText();
@@ -3381,6 +3639,10 @@
             send(starter.dataset.starter);
             return;
           }
+          if (e.target.closest("[data-manual-targets]")) {
+            openTargets({ rest: true });
+            return;
+          }
           const apply = e.target.closest("[data-apply]");
           const dismiss = e.target.closest("[data-dismiss]");
           const msg = state.chat.find((m) => m.proposal && String(m.id) === String((apply || dismiss || {}).dataset && (apply || dismiss).dataset[apply ? "apply" : "dismiss"]));
@@ -3400,13 +3662,17 @@
             const data = await MacroApi.call("copilotApply", { proposal: msg.proposal });
             state.targets = data.targets;
             state.restPlan = data.restPlan || null;
-            // The day on screen may not be today: ask the server what counts there now.
+            // The day on screen may not be today: the per-day map covers it; an older backend sends only today's.
+            if (data.dayPlan) applyPlan(Object.assign({}, data, { dayTargets: undefined }));
             if (data.dayTargets === undefined) state.dayTargets = null; // an older backend: just the main targets
-            else if (isToday()) state.dayTargets = data.dayTargets;
-            else {
+            else if (isToday()) {
+              state.dayTargets = data.dayTargets;
+              state.dayTargetsDate = state.viewDate;
+            } else if (!data.dayPlan) {
               try {
                 const me = await MacroApi.call("me", { date: state.viewDate });
                 state.dayTargets = me.dayTargets || null;
+                state.dayTargetsDate = state.viewDate;
               } catch (err2) {
                 state.dayTargets = null;
               }
@@ -3418,10 +3684,10 @@
             state.chat.push({
               role: "assistant",
               note: true,
-              content: t.applies_to === "today" ? `Today's targets are now ${nums}. Tomorrow goes back to normal.` : `Targets updated: ${nums}${t.rest && !t.rest.clear ? ". Rest days are set too." : "."}`,
+              content: t.applies_to === "today" ? `Today's targets are now ${nums}. Tomorrow goes back to normal.` : restPlanLine(t) || `Targets updated: ${nums}.`,
             });
             render();
-            toast(t.applies_to === "today" ? "Today's targets updated" : "Targets updated");
+            toast(t.applies_to === "today" ? "Today's targets updated" : restPlanLine(t) || "Targets updated");
           } catch (err) {
             apply.disabled = false;
             apply.textContent = "Apply these";
@@ -4301,15 +4567,17 @@
           <button class="rm-day tg-rest__sched" type="button" data-rest-mode="schedule" aria-pressed="${days.indexOf("schedule") >= 0}">The days I'm not training</button>
         </div>
         <p class="tg-note" data-rest-sched-note>Checking your training program…</p>
-        <p class="card__label">Or pick the days yourself</p>
-        <div class="rm-days">
-          ${REST_DAYS.map(([code, label]) => `<button class="rm-day" type="button" data-rest-day="${code}" aria-pressed="${days.indexOf(code) >= 0}">${label}</button>`).join("")}
+        <div data-rest-pick>
+          <p class="card__label">Or pick the days yourself</p>
+          <div class="rm-days">
+            ${REST_DAYS.map(([code, label]) => `<button class="rm-day" type="button" data-rest-day="${code}" aria-pressed="${days.indexOf(code) >= 0}">${label}</button>`).join("")}
+          </div>
         </div>
       </div>
     </div>`;
   }
 
-  function openTargets() {
+  function openTargets(opts) {
     const g = state.targets || {};
     const val = (k) => (g[k] > 0 ? Math.round(g[k]) : "");
     const rows = [
@@ -4321,6 +4589,12 @@
     openSheet(
       `<h2 class="fuel-sheet__title" id="fuelSheetTitle">Your targets</h2>
        <p class="tg-info">Your own daily numbers. Change them any time.</p>
+       ${
+         scopeExempt()
+           ? `<label class="fuel-toggle">Weekly balance <input type="checkbox" data-balance-on ${state.member && state.member.weekly_balance ? "checked" : ""} /></label>
+              <p class="tg-info">Today's calories move a little with the rest of your week: after a bigger day, the days left in the week come down slightly, and after a smaller day they go up. Never more than 10% on any one day. Protein stays the same.</p>`
+           : ""
+       }
        ${
          scopeExempt()
            ? `<div class="fuel-panel tg-calc">
@@ -4395,9 +4669,32 @@
           sum.hidden = !all || Math.abs(shares.macroKcal - Number(t.kcal)) <= Number(t.kcal) * 0.05;
           if (!sum.hidden) sum.textContent = `Your protein, carbs and fat add up to about ${int(shares.macroKcal)} kcal.`;
         };
+        // Weekly balance (2026-12-21): saved the moment it's switched, like the other switches in Settings.
+        const balanceOn = body.querySelector("[data-balance-on]");
+        if (balanceOn)
+          balanceOn.addEventListener("change", async () => {
+            const want = balanceOn.checked;
+            try {
+              const data = await MacroApi.call("setPrefs", { weekly_balance: want, date: state.viewDate });
+              state.member = data.member;
+              applyPlan(data);
+              render();
+              toast(want ? "Weekly balance is on" : "Weekly balance is off");
+            } catch (err2) {
+              balanceOn.checked = !want;
+              toast(err2.message);
+            }
+          });
         // Rest-day plan (2026-12-18)
         const restOn = body.querySelector("[data-rest-on]");
         const restBody = body.querySelector("[data-rest-body]");
+        if (opts && opts.rest) {
+          // From the copilot's "set these yourself" button: straight to the rest-day numbers.
+          restOn.checked = true;
+          restBody.hidden = false;
+          const sec = body.querySelector("[data-rest]");
+          if (sec && sec.scrollIntoView) sec.scrollIntoView({ block: "start" });
+        }
         const schedBtn = body.querySelector("[data-rest-mode]");
         const schedNote = body.querySelector("[data-rest-sched-note]");
         const dayBtns = Array.from(body.querySelectorAll("[data-rest-day]"));
@@ -4437,7 +4734,13 @@
               return;
             }
             const next = (info.next || []).map((n) => `${n.day} ${n.workouts.length ? n.workouts.join(" + ") : "rest"}`).join(", ");
-            schedNote.textContent = (info.ab && info.week ? `This week is week ${info.week} of your A and B weeks. ` : "") + `Next 7 days: ${next}.`;
+            // 2026-12-21: with training days in their program, the program always decides (picked weekdays can't follow
+            // A and B weeks), so the weekday picker goes and the program choice is on.
+            setPressed(schedBtn, true);
+            dayBtns.forEach((b) => setPressed(b, false));
+            const pick = body.querySelector("[data-rest-pick]");
+            if (pick) pick.hidden = true;
+            schedNote.textContent = "Rest days follow your training program, so they're right in every week. " + (info.ab && info.week ? `This week is week ${info.week} of your A and B weeks. ` : "") + `Next 7 days: ${next}.`;
           })
           .catch(() => {
             schedNote.textContent = "Couldn't check your program right now. You can still pick the days yourself.";
@@ -4504,7 +4807,7 @@
             const data = await MacroApi.call("saveTargets", { targets: check.targets, rest: rest, date: state.viewDate });
             state.targets = data.targets;
             state.restPlan = data.restPlan || null;
-            if (data.dayTargets !== undefined) state.dayTargets = data.dayTargets || null;
+            applyPlan(data);
             render();
             closeSheet();
             toast("Targets saved");
@@ -4587,6 +4890,17 @@
   // Settings
   // ---------------------------------------------------------------------------
 
+  /**
+   * "Fuel backend 2026-12-21a · core 20261221a" (2026-12-21): what's live, so it's easy to tell whether Macros.gs and
+   * MacrosCore.gs were pasted. The core version is the SERVER's copy (MacrosCore.gs); "not pasted" when it's too old to say.
+   */
+  function versionLine() {
+    const v = state.versions || {};
+    const core = v.core || "not pasted since 21 Dec";
+    const behind = (v.backend && v.backend < "2026-12-21b") || core !== MacroCore.CORE_VERSION;
+    return `Fuel backend ${v.backend || "unknown"} · core ${core}${behind ? " · older than this app" : ""}`;
+  }
+
   function openSettings() {
     openSheet(
       `<h2 class="fuel-sheet__title" id="fuelSheetTitle">Fuel settings</h2>
@@ -4618,7 +4932,8 @@
        }
        ${scopeExempt() ? "" : `<button class="fuel-btn fuel-btn--ghost" type="button" data-s="note">About Fuel's numbers</button>
        <p class="fuel-disclaimer">${esc(DISCLAIMER_TEXT[1])}</p>`}
-       <button class="fuel-btn fuel-btn--quiet" type="button" data-close>Done</button>`,
+       <button class="fuel-btn fuel-btn--quiet" type="button" data-close>Done</button>
+       <p class="fuel-version">${esc(versionLine())}</p>`,
       (body) => {
         body.querySelector("[data-hide]").addEventListener("change", async (e) => {
           const want = e.target.checked;

@@ -11,6 +11,9 @@
  * Unit tests: card/tests/macros-core.test.html (open it in a browser).
  */
 const MacroCore = (function () {
+  // Shown at the bottom of Fuel settings (with the backend's version) so it's easy to see whether MacrosCore.gs was re-pasted.
+  const CORE_VERSION = "20261221a";
+
   // Fuel stays within a personal trainer's scope of practice (2026-10-29,
   // Max, following AUSactive / Dietitians Australia's "Nutrition advice
   // within scope of practice"): clients set their own targets. Nothing here
@@ -346,10 +349,13 @@ const MacroCore = (function () {
     // person calls rest days, e.g. "sun,wed". Past days keep the pattern that applied to them.
     // "schedule" in rest_days (2026-12-18) = the days their training program has no workout, A/B weeks included;
     // the caller says which dates those are with opts.isRest(date), because the program lives in the CRM sheet.
-    const restDays = String(best.rest_days || "").toLowerCase().split(",").map((s) => s.trim());
-    const restToday =
-      restDays.indexOf(WEEKDAY_CODES[new Date(utcOf_(date)).getUTCDay()]) >= 0 || (restDays.indexOf("schedule") >= 0 && !!opts && typeof opts.isRest === "function" && opts.isRest(date) === true);
-    if (num_(best.rest_kcal) > 0 && restToday) {
+    // 2026-12-21: when the caller passes opts.followProgram (their program has training days set), the PROGRAM decides
+    // which days are rest days, whatever weekdays the row lists: picked weekdays can't follow A/B weeks (Max's rest day is
+    // Thursday in an A week and Wednesday in a B week), and the program is the one place his training days are kept.
+    const restDays = String(best.rest_days || "").toLowerCase().split(",").map((s) => s.trim()).filter(Boolean);
+    const askProgram = !!opts && typeof opts.isRest === "function" && (opts.followProgram === true || restDays.indexOf("schedule") >= 0);
+    const restToday = askProgram ? opts.isRest(date) === true : restDays.indexOf(WEEKDAY_CODES[new Date(utcOf_(date)).getUTCDay()]) >= 0;
+    if (num_(best.rest_kcal) > 0 && restDays.length && restToday) {
       return Object.assign({}, best, {
         kcal: num_(best.rest_kcal),
         protein_g: num_(best.rest_protein_g),
@@ -359,6 +365,142 @@ const MacroCore = (function () {
       });
     }
     return best;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Cardio (2026-12-21, Max: "45 minutes of touch footy on a training day should give me a bit more"). A session is
+  // { zone: 1-5, minutes }. The extra is an estimate: the zone's MET (energy cost as a multiple of resting) minus the
+  // 1 MET they'd burn anyway, times body weight and hours. Only used for members exempt from the scope-of-practice
+  // limits (it's a personal calorie calculation); everyone else can log cardio but their targets don't change.
+  // ---------------------------------------------------------------------------
+  const CARDIO_ZONES = [
+    { zone: 1, name: "Zone 1", feel: "Very easy: you could chat all day", met: 3.5 },
+    { zone: 2, name: "Zone 2", feel: "Easy: you can still talk in full sentences", met: 5 },
+    { zone: 3, name: "Zone 3", feel: "Steady: you can talk in short sentences", met: 7 },
+    { zone: 4, name: "Zone 4", feel: "Hard: only a few words at a time", met: 9.5 },
+    { zone: 5, name: "Zone 5", feel: "All out: you can't talk", met: 12 },
+  ];
+  const CARDIO_MAX_MINUTES = 300;
+  const CARDIO_MAX_DAY_KCAL = 1000;
+
+  /** Estimated extra kcal for one session at body weight kg, to the nearest 10. 0 without a weight or a sensible session. */
+  function cardioKcal(session, kg) {
+    const z = CARDIO_ZONES[Math.round(num_(session && session.zone)) - 1];
+    const minutes = Math.min(CARDIO_MAX_MINUTES, Math.max(0, num_(session && session.minutes)));
+    const w = num_(kg);
+    if (!z || !(minutes > 0) || !(w >= 30 && w <= 300)) return 0;
+    return Math.round(((z.met - 1) * w * (minutes / 60)) / 10) * 10;
+  }
+
+  /** The day's cardio extra: the sum of its sessions' stored kcal, never more than CARDIO_MAX_DAY_KCAL. */
+  function cardioDayKcal(sessions) {
+    const total = (sessions || []).reduce((t, s) => t + Math.max(0, num_(s.kcal)), 0);
+    return Math.min(CARDIO_MAX_DAY_KCAL, Math.round(total));
+  }
+
+  /**
+   * A target moved by `delta` kcal: protein stays; the calories come out of (or go into) carbs and fat in the same
+   * proportion as the target's own carbs:fat calories, rounded to whole grams (4/4/9). kcal is the old kcal + delta.
+   */
+  function shiftTarget(target, delta) {
+    const d = Math.round(num_(delta));
+    if (!target || !d) return target;
+    const c = num_(target.carbs_g);
+    const f = num_(target.fat_g);
+    const cKcal = 4 * c;
+    const fKcal = 9 * f;
+    const share = cKcal + fKcal > 0 ? cKcal / (cKcal + fKcal) : 0.5;
+    return Object.assign({}, target, {
+      kcal: Math.round(num_(target.kcal) + d),
+      carbs_g: Math.max(0, Math.round(c + (d * share) / 4)),
+      fat_g: Math.max(0, Math.round(f + (d * (1 - share)) / 9)),
+    });
+  }
+
+  /**
+   * A day's OWN target: targetOn (training, rest or a one-day change) plus that day's cardio when
+   * opts.cardio ({ "YYYY-MM-DD": extra kcal }) has some. Green days and week summaries judge against this.
+   */
+  function ownTarget(history, date, opts) {
+    const t = targetOn(history, date, opts);
+    const extra = t && opts && opts.cardio ? num_(opts.cardio[date]) : 0;
+    if (!t || !(extra > 0)) return t;
+    return Object.assign(shiftTarget(t, extra), { cardio_kcal: extra });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Weekly balance (2026-12-21, Max: "yesterday I went over, I want today to adjust"). Plain maths, no AI, the same
+  // on the phone and the server. The week is Monday to Sunday; every day keeps its own target, and what's left of the
+  // week is shared over today and the days after it in proportion to their own targets. Days before today count what
+  // was eaten, or exactly their target when nothing was logged (never 0, or it would look like they starved).
+  // Today's own food is not used, so the number doesn't move during the day.
+  // ---------------------------------------------------------------------------
+  const BALANCE_BAND = 0.1; // the green-day band, so eating the adjusted number is always still a green day
+  const BALANCE_FLOOR = 1200;
+
+  /**
+   * dayTotals: { date: totals }; history: target history; opts: as for targetOn, plus cardio.
+   * Returns { on, base, adjusted, delta, weekTarget, weekEatenBefore, daysLeft, target } (target = the adjusted macros),
+   * or null before any targets.
+   */
+  function weekBalance(dayTotals, history, date, opts) {
+    const own = ownTarget(history, date, opts);
+    if (!own || !(num_(own.kcal) > 0)) return null;
+    const monday = mondayOf(date);
+    let weekTarget = 0;
+    let eatenBefore = 0;
+    let ownBefore = 0;
+    let remaining = 0;
+    let daysLeft = 0;
+    for (let i = 0; i < 7; i++) {
+      const d = addDays(monday, i);
+      const t = ownTarget(history, d, opts);
+      const k = t ? num_(t.kcal) : 0;
+      weekTarget += k;
+      if (d < date) {
+        const eaten = num_(((dayTotals || {})[d] || {}).kcal);
+        eatenBefore += eaten > 0 ? eaten : k;
+        ownBefore += k;
+      } else {
+        remaining += k;
+        daysLeft++;
+      }
+    }
+    const base = Math.round(num_(own.kcal));
+    let delta = 0;
+    if (date !== monday && remaining > 0) {
+      const leftover = weekTarget - eatenBefore;
+      const share = base / remaining;
+      delta = leftover * share - base;
+      const band = base * BALANCE_BAND;
+      delta = Math.max(-band, Math.min(band, delta));
+      if (base + delta < BALANCE_FLOOR) delta = Math.min(0, BALANCE_FLOOR - base);
+      delta = Math.round(delta);
+    }
+    return {
+      on: true,
+      base: base,
+      adjusted: base + delta,
+      delta: delta,
+      weekTarget: Math.round(weekTarget),
+      weekEatenBefore: Math.round(eatenBefore),
+      daysLeft: daysLeft,
+      target: shiftTarget(own, delta),
+    };
+  }
+
+  /** The information line every member gets: what's logged this week (Monday to `date`) against the week's own targets. */
+  function weekLine(dayTotals, history, date, opts) {
+    const monday = mondayOf(date);
+    let eaten = 0;
+    let target = 0;
+    for (let i = 0; i < 7; i++) {
+      const d = addDays(monday, i);
+      const t = ownTarget(history, d, opts);
+      target += t ? num_(t.kcal) : 0;
+      if (d <= date) eaten += num_(((dayTotals || {})[d] || {}).kcal);
+    }
+    return { eaten: Math.round(eaten), target: Math.round(target), weekStart: monday };
   }
 
   function weekdayName(ymd) {
@@ -387,7 +529,7 @@ const MacroCore = (function () {
     for (let i = 0; i < 7; i++) {
       const date = addDays(weekStart, i);
       const totals = (dayTotals || {})[date] || null;
-      const target = targetOn(history, date, opts);
+      const target = ownTarget(history, date, opts);
       const isGreen = isGreenDay(totals, target);
       if (isGreen) green++;
       days.push({ date: date, logged: !!(totals && num_(totals.kcal) > 0), green: isGreen, target: target });
@@ -1111,6 +1253,16 @@ const MacroCore = (function () {
     GREEN_DAYS_FOR_PUNCH: GREEN_DAYS_FOR_PUNCH,
     mondayOf: mondayOf,
     targetOn: targetOn,
+    ownTarget: ownTarget,
+    shiftTarget: shiftTarget,
+    weekBalance: weekBalance,
+    weekLine: weekLine,
+    CARDIO_ZONES: CARDIO_ZONES,
+    CARDIO_MAX_MINUTES: CARDIO_MAX_MINUTES,
+    CARDIO_MAX_DAY_KCAL: CARDIO_MAX_DAY_KCAL,
+    cardioKcal: cardioKcal,
+    cardioDayKcal: cardioDayKcal,
+    CORE_VERSION: CORE_VERSION,
     weekdayName: weekdayName,
     isGreenDay: isGreenDay,
     weekSummary: weekSummary,
