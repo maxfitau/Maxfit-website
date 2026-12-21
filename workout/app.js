@@ -557,7 +557,7 @@ async function postSession(draft) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), LOG_TIMEOUT_MS);
   try {
-    const res = await fetch(APPS_SCRIPT_URL, {
+    const res = await fetch(maxfitApiUrl(), {
       method: "POST",
       headers: { "Content-Type": "text/plain;charset=utf-8" }, // avoids a CORS preflight
       signal: controller.signal,

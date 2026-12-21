@@ -163,7 +163,7 @@ const GymPicker = (() => {
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 15000);
         try {
-          const res = await fetch(APPS_SCRIPT_URL, {
+          const res = await fetch(maxfitApiUrl(), {
             method: "POST",
             headers: { "Content-Type": "text/plain;charset=utf-8" },
             signal: controller.signal,

@@ -18,7 +18,7 @@
   "use strict";
 
   const MARK = "maxfitdemo:";
-  const VERSION = "20261216a";
+  const VERSION = "20261220a";
   const BASE = "/demo/";
   const FUEL_DEPLOYMENT = "AKfycbw5B8tpkFA1wEC8b3F9IKeiuWDjtVoW5IdXRE71D4FHvtc96RVYzLYlQPoQzfrjplNe";
   // Pages a visitor can move between. Everything else is Max's side, or leaves the demo.
@@ -147,6 +147,21 @@
       return res.ok && res.text != null ? new Response(res.text, { status: 200, headers: { "Content-Type": "text/csv" } }) : new Response("", { status: 404 });
     }
     if (url.hostname === "docs.google.com") return new Response("", { status: 404 });
+
+    // MaxFit's Supabase API (stage 1, training): the same tabs and actions, answered by the same worker.
+    if (/\.supabase\.co$/.test(url.hostname) && /\/functions\/v1\/maxfit-api$/.test(url.pathname)) {
+      const method = String((init && init.method) || (input && input.method) || "GET").toUpperCase();
+      if (method === "GET") {
+        const name = url.searchParams.get("tab");
+        if (!name) return json(JSON.stringify({ status: "ok", message: "Demo." }));
+        const res = await ask({ type: "csv", gid: null, name: name });
+        return res.ok && res.text != null ? new Response(res.text, { status: 200, headers: { "Content-Type": "text/csv" } }) : new Response("", { status: 404 });
+      }
+      let body = init && init.body;
+      if (body == null && input && typeof input.text === "function") body = await input.text();
+      const res = await ask({ type: "call", backend: "crm", method: "post", body: String(body || ""), params: {} });
+      return json(res.ok ? res.text : SNAG);
+    }
 
     if (url.hostname === "script.google.com") {
       const backend = url.pathname.indexOf(FUEL_DEPLOYMENT) >= 0 ? "fuel" : "crm";

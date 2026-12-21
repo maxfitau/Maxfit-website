@@ -19,7 +19,33 @@ const SHEET_CSV_URL = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/export
 // tab by its NAME instead of its gid, which is the one export URL Google
 // Sheets offers that works that way.
 function gvizCsvUrl_(sheetName) {
+  if (onSupabase_(sheetName)) return `${MAXFIT_API_URL}?tab=${encodeURIComponent(sheetName)}`;
   return `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(sheetName)}`;
+}
+
+// ---- Supabase, stage 1: training (2026-12-20) -----------------------------
+//
+// The training tabs live in the BinBright Supabase project now, behind the
+// maxfit-api Edge Function (supabase/README.md). Reads come back as the same
+// CSV the sheet export gave, so nothing below changes shape. The training
+// actions (saving a workout, the coach builder, gyms, adding an exercise) post
+// there too, through maxfitApiUrl(). Until MAXFIT_API_URL holds the real
+// project URL, everything still goes to Google exactly as before.
+const MAXFIT_API_URL = "https://YOUR-PROJECT-REF.supabase.co/functions/v1/maxfit-api";
+const SUPABASE_TABS_ = ["Exercises", "Workout Exercises", "Logged Sets", "Gyms", "Mix It Up", "Week Choices"];
+const APPS_SCRIPT_CRM_URL_ = "https://script.google.com/macros/s/AKfycbya8dm8g5eC4ldAbNYmMCccDCZ6K7encj_q4IzXtKMOpd007RMYhnR3_PJ2eL2gjVDQ/exec";
+
+function supabaseReady_() {
+  return /^https:\/\/[a-z0-9-]+\.supabase\.co\//.test(MAXFIT_API_URL) && MAXFIT_API_URL.indexOf("YOUR-PROJECT-REF") < 0;
+}
+
+function onSupabase_(sheetName) {
+  return supabaseReady_() && SUPABASE_TABS_.indexOf(sheetName) >= 0;
+}
+
+/** Where the training actions post: Supabase once it's set up, the Apps Script web app until then. */
+function maxfitApiUrl() {
+  return supabaseReady_() ? MAXFIT_API_URL : APPS_SCRIPT_CRM_URL_;
 }
 
 function slugify(name) {
@@ -645,6 +671,8 @@ const loggedSetsPromises = {};
  * client has ever logged. This is what the weight-prefill logic looks back
  * through.
  *
+ * On Supabase (2026-12-20) the filter is &client=slug, done by the database.
+ *
  * Pass a client's slug to get only their rows (2026-10-29): the tab grows
  * every session, and a client page only ever uses its own client's sets, so
  * Google filters it before sending (a query on the Client column, column A)
@@ -692,7 +720,7 @@ function fetchLoggedSets(clientSlug) {
     const all = () => get(gvizCsvUrl_("Logged Sets")).then(parse);
     loggedSetsPromises[slug] = (
       slug
-        ? get(gvizCsvUrl_("Logged Sets") + "&tq=" + encodeURIComponent(`select * where lower(A) = '${slug}'`))
+        ? get(gvizCsvUrl_("Logged Sets") + (onSupabase_("Logged Sets") ? "&client=" + encodeURIComponent(slug) : "&tq=" + encodeURIComponent(`select * where lower(A) = '${slug}'`)))
             .then(parse)
             .then((r) => (String(r.header[0] || "").trim().toLowerCase() === "client" ? r : all()))
             .catch(() => all())

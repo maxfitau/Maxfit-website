@@ -658,7 +658,7 @@
 
     let result;
     try {
-      const res = await fetch(APPS_SCRIPT_URL, {
+      const res = await fetch(maxfitApiUrl(), {
         method: "POST",
         headers: { "Content-Type": "text/plain;charset=utf-8" }, // avoids a CORS preflight
         body: JSON.stringify(payload),

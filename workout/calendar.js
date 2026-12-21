@@ -190,7 +190,7 @@ async function saveDay_() {
         sets.push(set);
       }
     }
-    return fetch(APPS_SCRIPT_URL, {
+    return fetch(maxfitApiUrl(), {
       method: "POST",
       headers: { "Content-Type": "text/plain;charset=utf-8" },
       body: JSON.stringify({

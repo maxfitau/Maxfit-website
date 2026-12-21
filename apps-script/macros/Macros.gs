@@ -84,7 +84,7 @@
  * or change rows carrying their own id.
  */
 
-const MACROS_VERSION = "2026-12-21w"; // "w": the A/B week-choice build (a parallel Fuel change may use 2026-12-21a/b)
+const MACROS_VERSION = "2026-12-22s"; // "s": stage 1 Supabase on top of the A/B week-choice (2026-12-21w) and Fuel days/cardio builds
 const TIMEZONE = "Australia/Sydney";
 const MAIN_SESSIONS_GID = 1169726169; // "Sessions Remaining" in the CRM sheet
 const CARD_URL = "https://maxfit.now/card/";
@@ -3794,10 +3794,51 @@ function crmBook_() {
   return id ? SpreadsheetApp.openById(id) : null;
 }
 
+/**
+ * One training tab of the CRM. Since stage 1 of the Supabase move
+ * (2026-12-20) those tabs live on Supabase: with the MAXFIT_SUPABASE_URL
+ * script property set (the same URL the CRM project uses), this reads them
+ * from the maxfit-api Edge Function instead of the sheet. Only the reads
+ * below use it (getLastRow, getLastColumn, getRange(...).getValues()).
+ * slug: just this member's rows, when the tab has a Client column.
+ */
+const crmTabMemo_ = {}; // one read per tab per run: several helpers read Exercises in the same request
+
+function crmTab_(name, slug) {
+  const memoKey = name + "|" + (slug || "");
+  if (!(memoKey in crmTabMemo_)) crmTabMemo_[memoKey] = crmTabRead_(name, slug);
+  return crmTabMemo_[memoKey];
+}
+
+function crmTabRead_(name, slug) {
+  const url = String(prop_("MAXFIT_SUPABASE_URL") || "").trim();
+  if (!url) {
+    const book = crmBook_();
+    return book ? book.getSheetByName(name) : null;
+  }
+  const res = UrlFetchApp.fetch(url + "?format=json&tab=" + encodeURIComponent(name) + (slug ? "&client=" + encodeURIComponent(slug) : ""), { muteHttpExceptions: true });
+  if (res.getResponseCode() !== 200) throw new Error("Couldn't read " + name + " from Supabase (" + res.getResponseCode() + ").");
+  const data = JSON.parse(res.getContentText());
+  if (!data.headers) return null;
+  const dec = (v) => (v && typeof v === "object" && "$d" in v ? new Date(v.$d) : v);
+  const values = [data.headers].concat((data.rows || []).map((r) => r.map(dec)));
+  const width = data.headers.length;
+  return {
+    getLastRow: () => values.length,
+    getLastColumn: () => width,
+    getRange: (r, c, nr, nc) => ({
+      getValues: () => values.slice(r - 1, r - 1 + (nr || 1)).map((row) => {
+        const out = [];
+        for (let j = 0; j < (nc || 1); j++) out.push(row[c - 1 + j] === undefined ? "" : row[c - 1 + j]);
+        return out;
+      }),
+    }),
+  };
+}
+
 /** This member's strength sets, newest data only (the last 6,000 rows of Logged Sets is plenty). */
 function trainingRowsFor_(slug) {
-  const book = crmBook_();
-  const sheet = book && book.getSheetByName("Logged Sets");
+  const sheet = crmTab_("Logged Sets", slug);
   if (!sheet || sheet.getLastRow() < 2) return [];
   const width = sheet.getLastColumn();
   const header = sheet.getRange(1, 1, 1, width).getValues()[0].map((h) => String(h).trim().toLowerCase());
@@ -3829,8 +3870,7 @@ function trainingRowsFor_(slug) {
 
 /** liftKey()s of exercises done the same at every gym (free weights, bodyweight), from the Exercises tab; null if it can't be read. */
 function sharedLiftKeys_() {
-  const book = crmBook_();
-  const sheet = book && book.getSheetByName("Exercises");
+  const sheet = crmTab_("Exercises");
   if (!sheet || sheet.getLastRow() < 2) return null;
   const header = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map((h) => String(h).trim().toLowerCase());
   const nameCol = header.indexOf("name");
@@ -3852,8 +3892,7 @@ function sharedLiftKeys_() {
  * The same rules as WorkoutSchedule in card/sheet.js (both read every row of a workout, so its days are the union).
  */
 function programFor_(slug) {
-  const book = crmBook_();
-  const sheet = book && book.getSheetByName("Workout Exercises");
+  const sheet = crmTab_("Workout Exercises", slug);
   if (!sheet || sheet.getLastRow() < 2) return [];
   const header = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map((h) => String(h).trim().toLowerCase());
   const col = { client: header.indexOf("client"), name: header.indexOf("workout name"), order: header.indexOf("order"), ex: header.indexOf("exercise"), sets: header.indexOf("target sets"), reps: header.indexOf("target reps"), days: header.indexOf("days"), daysB: header.indexOf("days b"), daysA2: header.indexOf("days a2"), moveAbs: header.indexOf("move abs"), anchor: header.indexOf("week a start"), wo: header.indexOf("workout order"), block: header.indexOf("block type") };
@@ -3903,8 +3942,7 @@ function programFor_(slug) {
 
 /** { "YYYY-MM-DD" monday: { week, order } } for one member from the CRM's Week Choices tab; the newest set_at wins. {} if there's no tab. */
 function weekChoicesFor_(slug) {
-  const book = crmBook_();
-  const sheet = book && book.getSheetByName("Week Choices");
+  const sheet = crmTab_("Week Choices", slug);
   if (!sheet || sheet.getLastRow() < 2) return {};
   const header = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map((h) => String(h).trim().toLowerCase());
   const c = { slug: header.indexOf("slug"), monday: header.indexOf("week_monday"), week: header.indexOf("week"), order: header.indexOf("order"), at: header.indexOf("set_at") };
@@ -3928,8 +3966,7 @@ function weekChoicesFor_(slug) {
 
 /** Lowercased names and aliases of every exercise on the Exercises tab whose PRIMARY muscles include abs or obliques. */
 function absExerciseNames_() {
-  const book = crmBook_();
-  const sheet = book && book.getSheetByName("Exercises");
+  const sheet = crmTab_("Exercises");
   if (!sheet || sheet.getLastRow() < 2) return null;
   const header = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map((h) => String(h).trim().toLowerCase());
   const c = { name: header.indexOf("name"), primary: header.indexOf("primary muscles"), aliases: header.indexOf("aliases") };

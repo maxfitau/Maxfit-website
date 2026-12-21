@@ -405,7 +405,7 @@ const ExercisePicker = (function () {
       saveBtn.disabled = true;
       saveBtn.textContent = "Saving…";
       try {
-        const res = await fetch(APPS_SCRIPT_URL, {
+        const res = await fetch(maxfitApiUrl(), {
           method: "POST",
           headers: { "Content-Type": "text/plain;charset=utf-8" },
           body: JSON.stringify({ action: "addExercise", name, movement, bodyPart, primaryMuscles: main.join(","), secondaryMuscles: helps.join(",") }),
