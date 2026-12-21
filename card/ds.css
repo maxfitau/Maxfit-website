@@ -411,6 +411,21 @@ html[data-theme] .bottom-nav__item:active {
   white-space: nowrap;
 }
 
+/* While the phone's keyboard is up, the bars pinned to the bottom of the screen step aside
+   (2026-12-22). On an iPhone the keyboard doesn't shrink the page, so anything fixed to the
+   bottom floats up over what's being typed and can stay stuck mid-screen after the keyboard
+   closes. Hiding them while a typing field has focus, and showing them again after, puts them
+   back where they belong. iPhone and iPad only (-webkit-touch-callout is Apple's): Android keeps
+   them behind its keyboard already, and its back key can close the keyboard without leaving the
+   field, which would leave them hidden. */
+@supports (-webkit-touch-callout: none) {
+  @media (pointer: coarse) {
+    html[data-theme] body:has(:is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="button"], [type="submit"], [type="reset"], [type="file"], [type="color"], [type="image"]), textarea, [contenteditable]:not([contenteditable="false"])):focus) :is(.bottom-nav, .resume-bar, .workout__rest) {
+      display: none !important;
+    }
+  }
+}
+
 /* Menu: a bottom sheet from the app bar */
 .menu {
   position: fixed;

@@ -54,6 +54,15 @@ An optional weigh-in with a workout, kept per gym because each gym's scale reads
 - **Tested** (scratchpad, headless Chrome, Google blocked): the real `Macros.gs` on fake sheets through the demo, 21 checks (gym saved, two scales one day, average for Fuel, same gym replaces, own-box reading, delete one or all, range and date refusals, odd names, hide weight); the real pages against stubbed Sheets and a stubbed Fuel, 44 checks (hint per gym, never auto-filled, skip, bad value, big-jump warning, offline queue, no link, hidden, History edit/delete, Progress chips/lines/legend/list, 44px, light theme). Earlier suites unchanged (28, 83, 56, 157, 609). **Not tested:** a real phone, the real Fuel sheet.
 - **Deploy:** paste `apps-script/macros/Macros.gs` into the MaxFit Macros project, Save, Deploy -> Manage deployments -> pencil -> New version -> Deploy (no setup function; the column adds itself). Code.gs is unchanged. Then push.
 
+## Bars pinned to the bottom of the screen (fixed 2026-12-22, branch `fix-floating-bar-jump`, front end only)
+
+A client mid-session saw the floating rest-timer bar jump to the middle of the screen, often after turning the phone sideways and back.
+
+- **Cause 1, the rest timer (`workout/app.js` `positionRestTimer`):** it set `bottom` from `window.innerHeight - nav.getBoundingClientRect().top + 10`, again on every `resize`. On a phone those two numbers can come from different moments (rotation, the address bar sliding, the keyboard): landscape to portrait gave roughly 844 - 326 + 10 = 528px, halfway up the screen, and nothing moved it back. Now `active.css` places it with `calc(var(--nav-h) + env(safe-area-inset-bottom) + var(--s2)) !important` (no nav: just above the safe area) and the JS only clears the old inline value. The `!important` also beats an older cached `app.js`. **Don't measure fixed bars in JS again.**
+- **Cause 2, the iPhone keyboard:** iOS doesn't shrink the page for the keyboard, so `position: fixed` bars (bottom nav, rest timer, "in progress" bar) float up over the field being typed in and can stay mid-screen after it closes. `ds.css` hides those three while a typing field has focus, on Apple touch devices only (`@supports (-webkit-touch-callout: none)` + `pointer: coarse`, uses `:has()`, iOS 15.4+). Not on Android: its back key can close the keyboard while the field keeps focus, which would leave the nav hidden. The rest countdown keeps running while hidden.
+- **Cache tags:** `ds.css?v=20261222f` on every page that loads it, `active.css?v=20261222f`. `app.js`'s tag was left alone on purpose (its line clashes with `supabase-stage1-v2`, which bumps it to `20261222s` anyway).
+- **Tested:** CSS parses, `app.js` syntax, merge onto `supabase-stage1-v2`. **Not tested:** any real browser (none could be installed here) or a real iPhone / Android phone.
+
 ## Client workout screen: three views (rebuilt 2026-11-07)
 
 Max asked for the client workout logger (`workout/index.html`, `workout/app.js`, `workout/styles.css`) to be calmer and simpler, with three ways to see the same workout. Layout/UI only — the data side is unchanged.
