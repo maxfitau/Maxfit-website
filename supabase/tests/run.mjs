@@ -86,7 +86,7 @@ function norm(type, v) {
 function rowsKey(rows, width, tsCols, types) {
   const out = rows.map((r) => {
     const parts = [];
-    for (let i = 0; i < Math.max(width, r.length); i++) parts.push(tsCols.includes(i) && r[i] instanceof Date ? "TS" : key(norm(types[i], r[i])));
+    for (let i = 0; i < Math.max(width, r.length); i++) parts.push(tsCols.includes(i) && (r[i] instanceof Date || (typeof r[i] === "string" && /^\d{4}-\d{2}-\d{2}T/.test(r[i]))) ? "TS" : key(norm(types[i], r[i])));
     while (parts.length && parts[parts.length - 1] === "") parts.pop();
     return parts.join("|");
   });
@@ -109,7 +109,7 @@ async function compareAll(sql, ref, label, names) {
       check(label + ": " + name + " absent in both", d.rows.length === 0, d.rows.length + " rows in Postgres");
       continue;
     }
-    const tsCols = r.headers.map((h, i) => (/^timestamp$/i.test(h.trim()) ? i : -1)).filter((i) => i >= 0);
+    const tsCols = r.headers.map((h, i) => (/^(timestamp|set_at)$/i.test(h.trim()) ? i : -1)).filter((i) => i >= 0);
     check(label + ": " + name + " headers", JSON.stringify(r.headers.filter(Boolean)) === JSON.stringify(d.headers.filter(Boolean)), JSON.stringify(r.headers) + " vs " + JSON.stringify(d.headers));
     const a = rowsKey(r.rows, r.headers.length, tsCols, typesFor(name, r.headers));
     const b = rowsKey(d.rows.map((x) => x.cells), d.headers.length, tsCols, typesFor(name, d.headers));
@@ -249,6 +249,13 @@ const steps = [
   { action: "assignWorkout", pin: PIN, clientSlug: "jordanlee", workoutName: "Legs", days: ["Wed"], exercises: [{ name: "Leg Press", sets: 3, reps: "12", hideFromProgress: true }] },
   { action: "setProgramWeek", pin: PIN, clientSlug: "jordanlee", thisWeek: "A" },
   { action: "reorderWorkouts", pin: PIN, clientSlug: "jordanlee", order: ["Push", "Legs"] },
+  // 2026-12-22: picking this week, an A week's order 2, abs that move.
+  { action: "setWeekChoice", clientSlug: "jordanlee", week: "B" },
+  { action: "setWeekChoice", clientSlug: "jordanlee", week: "A", order: 2 },
+  { action: "assignWorkout", pin: PIN, clientSlug: "jordanlee", workoutName: "Push", days: ["Tue"], daysB: ["Fri"], daysA2: ["Wed"], moveAbs: false, exercises: [{ name: "Barbell Bench Press", sets: 3, reps: "8" }, { name: "Plank", sets: 3, reps: "45s" }] },
+  { action: "setWeekChoice", clientSlug: "jordanlee", week: "A", order: 2 },
+  { action: "setProgramWeek", pin: PIN, clientSlug: "jordanlee", thisWeek: "B" },
+  { action: "setWeekChoice", clientSlug: "samtaylor", week: "B" },
   { action: "assignWorkout", pin: "wrong", clientSlug: "jordanlee", workoutName: "Hack", days: [], exercises: [{ name: "X", sets: 1, reps: "1" }] },
   { action: "deleteWorkout", pin: PIN, clientSlug: "samtaylor", workoutName: "Upper body" },
   { action: "saveWorkoutSession", clientSlug: "jordanlee", workoutName: "Legs", notes: "good", sets: [
@@ -275,7 +282,8 @@ for (const step of steps) {
   const label = step.action + " (" + (step.workoutName || step.name || step.clientSlug || "") + ")";
   const want = ref.b.doPost({ postData: { contents: JSON.stringify(step) } }).getContent();
   const got = await core.runAction(sql, JSON.parse(JSON.stringify(step)), env);
-  check(label + ": same reply", want === got, "ref " + want + "\n     db  " + got);
+  const stamp = (t) => t.replace(/"set_at":"[^"]*"/g, '"set_at":"T"'); // "now" in each run
+  check(label + ": same reply", stamp(want) === stamp(got), "ref " + want + "\n     db  " + got);
   await compareAll(sql, ref, label);
 }
 
@@ -283,13 +291,13 @@ const unknown = await core.runAction(sql, { action: "bookSession" }, env);
 check("a stage 2 action is refused, not run", JSON.parse(unknown).message === "Unknown action.", unknown);
 
 // ---- Reads ----
-for (const name of ["Exercises", "Workout Exercises", "Logged Sets", "Gyms", "Mix It Up"]) {
+for (const name of ["Exercises", "Workout Exercises", "Logged Sets", "Gyms", "Mix It Up", "Week Choices"]) {
   const r = refTab(ref, name);
   if (!r) continue;
   const want = ref.g.GasFake.csv({ name, quoteAll: true });
   const got = await core.tabCsv(sql, name);
   // Timestamp is "now" in each run, so the two copies can be a second apart: compare everything else.
-  const ts = r.headers.findIndex((h) => /^timestamp$/i.test(String(h).trim()));
+  const ts = r.headers.findIndex((h) => /^(timestamp|set_at)$/i.test(String(h).trim()));
   const mask = (row) => row.map((c, i) => (i === ts && c !== "Timestamp" ? "TS" : c));
   const wantRows = parseCsv(want).map((row) => mask(row.slice(0, r.headers.length)).join("|"));
   const gotRows = parseCsv(got).map((row) => mask(row).join("|"));
@@ -326,6 +334,8 @@ check("JSON read keeps dates", json.rows.length > 0 && json.rows.every((r) => r[
   check("sheet.js reads Exercises", exs.rows.length > 100 && exs.col.name === 0 && exs.col.equipment >= 0, exs.rows.length);
   const gyms = await vm.runInContext("fetchGyms()", ctx);
   check("sheet.js reads Gyms", gyms.length >= 1 && gyms[0].name === "Fitness First Newtown", JSON.stringify(gyms[0]));
+  const choices = await vm.runInContext("fetchWeekChoices()", ctx);
+  check("sheet.js reads Week Choices from Supabase", choices.length >= 1 && choices.every((c) => c.slug && /^\d{4}-\d{2}-\d{2}$/.test(c.week_monday)) && asked.some((a) => /tab=Week%20Choices/.test(a)), JSON.stringify(choices));
   const mix = await vm.runInContext("fetchMixItUp()", ctx);
   check("sheet.js reads Mix It Up (empty here, no tab yet)", Array.isArray(mix.rows), JSON.stringify(mix.col));
   // Not set up yet: everything stays on Google.
