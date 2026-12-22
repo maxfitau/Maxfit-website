@@ -13,7 +13,7 @@
 <script src="../card/theme.js?v=20261210c"></script>
 <link rel="stylesheet" href="../card/styles.css?v=20261210c" />
 <link rel="stylesheet" href="../checkin.css?v=20261027b" />
-<link rel="stylesheet" href="builder.css?v=20261220a" />
+<link rel="stylesheet" href="builder.css?v=20261222a" />
 <link rel="stylesheet" href="exercise-picker.css?v=20261210c" />
 <link rel="stylesheet" href="exercise-manager.css?v=20261213a" />
 <link rel="stylesheet" href="../card/coach-shell.css?v=20261210c" />
@@ -81,6 +81,14 @@
         <div class="builder__days" id="daysPicker"></div>
         <span class="builder__sub" id="daysLabelB" hidden>B week (leave empty to rest this workout in B weeks)</span>
         <div class="builder__days" id="daysPickerB" hidden></div>
+        <!-- A second way to run an A week (2026-12-21): the client picks order 1 or 2 each A week from their app. -->
+        <span class="builder__sub" id="daysLabelA2" hidden>A week, order 2 (starts as a copy of the A week: move only what changes; empty = rests in order 2)</span>
+        <div class="builder__days" id="daysPickerA2" hidden></div>
+        <label class="builder__switch" id="moveAbsRow" hidden>
+          <input type="checkbox" id="moveAbs" />
+          <span><b>Move abs for recovery</b><small>When the week's order puts abs on two days in a row, they move so there's always a day between. Saved with the workout, for all of this client's workouts.</small></span>
+        </label>
+        <div class="builder__recovery" id="recoveryPanel" hidden aria-live="polite"></div>
         <div class="builder__thisweek" id="thisWeekRow" hidden>
           <span class="builder__sub" id="thisWeekText">This week is</span>
           <div class="builder__modes builder__modes--small">
@@ -146,10 +154,10 @@
 
 <datalist id="workoutNameOptions"></datalist>
 
-<script src="../card/sheet.js?v=20261218a"></script>
+<script src="../card/sheet.js?v=20261221a"></script>
 <script src="../card/muscle-map.js?v=20261107b"></script>
 <script src="heatmap.js?v=20261109a"></script>
-<script src="builder.js?v=20261218a"></script>
+<script src="builder.js?v=20261221a"></script>
 <script src="exercise-picker.js?v=20261107b"></script>
 <script src="exercise-manager.js?v=20261107b"></script>
 <script src="../card/icons.js?v=20261210c"></script>

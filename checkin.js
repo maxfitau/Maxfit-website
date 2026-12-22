@@ -105,10 +105,10 @@ function syncWorkoutsVisibility() {
  */
 async function loadClientWorkouts(memberName) {
   const clientSlug = slugify(memberName);
-  const { rows, col } = await fetchWorkoutExercises();
+  const [{ rows, col }, weekChoices] = await Promise.all([fetchWorkoutExercises(), fetchWeekChoices()]);
 
   const groups = new Map();
-  const schedule = WorkoutSchedule.fromRows(rows, col, clientSlug);
+  const schedule = WorkoutSchedule.fromRows(rows, col, clientSlug, weekChoices); // a week the client picked counts (2026-12-21)
   const scheduledNames = WorkoutSchedule.scheduledOn(schedule, WorkoutSchedule.today());
   for (const r of rows) {
     if (String(r[col.client] || "").trim().toLowerCase() !== clientSlug) continue;

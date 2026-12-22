@@ -84,7 +84,7 @@
  * or change rows carrying their own id.
  */
 
-const MACROS_VERSION = "2026-12-21b";
+const MACROS_VERSION = "2026-12-21w"; // "w": the A/B week-choice build (a parallel Fuel change may use 2026-12-21a/b)
 const TIMEZONE = "Australia/Sydney";
 const MAIN_SESSIONS_GID = 1169726169; // "Sessions Remaining" in the CRM sheet
 const CARD_URL = "https://maxfit.now/card/";
@@ -3844,51 +3844,133 @@ function sharedLiftKeys_() {
 }
 
 /**
- * The workouts assigned to this member: [{ name, days: ["Mon"], daysB: ["Thu"], ab, anchor, exercises: [{ name, sets, reps }] }].
+ * The workouts assigned to this member: [{ name, days: ["Mon"], daysB: ["Thu"], daysA2: ["Tue"], ab, anchor, order2, moveAbs, choices,
+ * exercises: [{ name, sets, reps, abs }] }].
  * A/B weeks (2026-12-18): `days` are the workout's days in an A week (or every week when `ab` is false), `daysB` in a B week,
- * `anchor` is a date in an A week. The same rules as WorkoutSchedule in card/sheet.js.
+ * `anchor` is a date in an A week. Picking the week (2026-12-21): `daysA2` = days of an A week in order 2, `choices` =
+ * { monday: { week, order } } from the CRM's Week Choices tab (newest wins), `moveAbs` = abs move for recovery.
+ * The same rules as WorkoutSchedule in card/sheet.js (both read every row of a workout, so its days are the union).
  */
 function programFor_(slug) {
   const book = crmBook_();
   const sheet = book && book.getSheetByName("Workout Exercises");
   if (!sheet || sheet.getLastRow() < 2) return [];
   const header = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map((h) => String(h).trim().toLowerCase());
-  const col = { client: header.indexOf("client"), name: header.indexOf("workout name"), order: header.indexOf("order"), ex: header.indexOf("exercise"), sets: header.indexOf("target sets"), reps: header.indexOf("target reps"), days: header.indexOf("days"), daysB: header.indexOf("days b"), anchor: header.indexOf("week a start"), wo: header.indexOf("workout order"), block: header.indexOf("block type") };
+  const col = { client: header.indexOf("client"), name: header.indexOf("workout name"), order: header.indexOf("order"), ex: header.indexOf("exercise"), sets: header.indexOf("target sets"), reps: header.indexOf("target reps"), days: header.indexOf("days"), daysB: header.indexOf("days b"), daysA2: header.indexOf("days a2"), moveAbs: header.indexOf("move abs"), anchor: header.indexOf("week a start"), wo: header.indexOf("workout order"), block: header.indexOf("block type") };
   if (col.client < 0 || col.name < 0 || col.ex < 0) return [];
   const byName = {};
   const order = [];
   let ab = false;
+  let order2 = false;
+  let moveAbsCell = "";
   let anchor = "";
   const parseDays = (text) => String(text || "").split(",").map((d) => d.trim()).filter((d) => SCHEDULE_DAYS_.indexOf(d) >= 0);
+  const addDays = (list, text) => parseDays(text).forEach((d) => { if (list.indexOf(d) < 0) list.push(d); });
   sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).getValues().forEach((r) => {
     if (String(r[col.client] || "").trim().toLowerCase() !== slug) return;
     const name = String(r[col.name] || "").trim();
     if (!name) return;
     if (!byName[name]) {
-      byName[name] = { name: name, days: parseDays(col.days >= 0 ? r[col.days] : ""), daysB: [], wo: col.wo >= 0 ? Number(r[col.wo]) || 0 : 0, exercises: [] };
+      byName[name] = { name: name, days: [], daysB: [], daysA2: [], wo: col.wo >= 0 ? Number(r[col.wo]) || 0 : 0, exercises: [] };
       order.push(name);
     }
+    if (col.days >= 0) addDays(byName[name].days, r[col.days]);
     if (col.daysB >= 0 && String(r[col.daysB] || "").trim()) {
       ab = true;
-      if (!byName[name].daysB.length) byName[name].daysB = parseDays(r[col.daysB]);
+      addDays(byName[name].daysB, r[col.daysB]);
     }
+    if (col.daysA2 >= 0 && String(r[col.daysA2] || "").trim()) {
+      order2 = true;
+      addDays(byName[name].daysA2, r[col.daysA2]);
+    }
+    if (col.moveAbs >= 0 && !moveAbsCell) moveAbsCell = String(r[col.moveAbs] || "").trim().toUpperCase();
     if (col.anchor >= 0 && !anchor) {
       const a = r[col.anchor] instanceof Date ? Utilities.formatDate(r[col.anchor], TIMEZONE, "yyyy-MM-dd") : String(r[col.anchor] || "").trim().slice(0, 10);
       if (/^\d{4}-\d{2}-\d{2}$/.test(a)) anchor = a;
     }
     byName[name].exercises.push({ n: col.order >= 0 ? Number(r[col.order]) || 0 : 0, name: String(r[col.ex] || "").trim(), sets: col.sets >= 0 ? Number(r[col.sets]) || 0 : 0, reps: col.reps >= 0 ? String(r[col.reps] || "").trim() : "", boxing: col.block >= 0 && String(r[col.block] || "").trim() === "Rounds" });
   });
+  const choices = ab ? weekChoicesFor_(slug) : {};
+  const moveAbs = moveAbsCell === "Y" ? true : moveAbsCell === "N" ? false : ab;
   return order
     .map((n) => byName[n])
     .sort((a, b) => a.wo - b.wo)
-    .map((w) => ({ name: w.name, days: w.days, daysB: w.daysB, ab: ab, anchor: anchor, exercises: w.exercises.sort((a, b) => a.n - b.n).filter((e) => e.name && !e.boxing) }));
+    .map((w) => ({
+      name: w.name, days: w.days, daysB: w.daysB, daysA2: w.daysA2, ab: ab, anchor: anchor, order2: ab && order2, moveAbs: moveAbs, choices: choices,
+      exercises: w.exercises.sort((a, b) => a.n - b.n).filter((e) => e.name && !e.boxing).map((e) => ({ name: e.name, sets: e.sets, reps: e.reps })),
+    }));
+}
+
+/** { "YYYY-MM-DD" monday: { week, order } } for one member from the CRM's Week Choices tab; the newest set_at wins. {} if there's no tab. */
+function weekChoicesFor_(slug) {
+  const book = crmBook_();
+  const sheet = book && book.getSheetByName("Week Choices");
+  if (!sheet || sheet.getLastRow() < 2) return {};
+  const header = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map((h) => String(h).trim().toLowerCase());
+  const c = { slug: header.indexOf("slug"), monday: header.indexOf("week_monday"), week: header.indexOf("week"), order: header.indexOf("order"), at: header.indexOf("set_at") };
+  if (c.slug < 0 || c.monday < 0 || c.week < 0) return {};
+  const out = {};
+  const at = {};
+  sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).getValues().forEach((r) => {
+    if (String(r[c.slug] || "").trim().toLowerCase() !== slug) return;
+    const raw = r[c.monday] instanceof Date ? Utilities.formatDate(r[c.monday], TIMEZONE, "yyyy-MM-dd") : String(r[c.monday] || "").trim().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return;
+    const monday = MacroCore.mondayOf(raw);
+    const week = String(r[c.week] || "").trim().toUpperCase();
+    if (week !== "A" && week !== "B") return;
+    const stamp = c.at >= 0 ? (r[c.at] instanceof Date ? r[c.at].toISOString() : String(r[c.at] || "")) : "";
+    if (out[monday] && stamp < at[monday]) return;
+    out[monday] = { week: week, order: c.order >= 0 && Number(r[c.order]) === 2 ? 2 : 1 };
+    at[monday] = stamp;
+  });
+  return out;
+}
+
+/** Lowercased names and aliases of every exercise on the Exercises tab whose PRIMARY muscles include abs or obliques. */
+function absExerciseNames_() {
+  const book = crmBook_();
+  const sheet = book && book.getSheetByName("Exercises");
+  if (!sheet || sheet.getLastRow() < 2) return null;
+  const header = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map((h) => String(h).trim().toLowerCase());
+  const c = { name: header.indexOf("name"), primary: header.indexOf("primary muscles"), aliases: header.indexOf("aliases") };
+  if (c.name < 0 || c.primary < 0) return null;
+  const known = {};
+  sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).getValues().forEach((r) => {
+    const names = [String(r[c.name] || "").trim()].concat(c.aliases >= 0 ? String(r[c.aliases] || "").split(",") : []);
+    const abs = isAbsMuscleList_(String(r[c.primary] || "").split(","));
+    names.map((n) => String(n).trim().toLowerCase()).filter(Boolean).forEach((n) => { if (!(n in known)) known[n] = abs; });
+  });
+  return known;
+}
+
+function isAbsMuscleList_(keys) {
+  return (keys || []).some((k) => {
+    const key = String(k || "").trim().toLowerCase();
+    return key === "abs" || key.indexOf("abs-") === 0 || key === "obliques" || key.indexOf("obliques-") === 0;
+  });
+}
+
+/** An exercise on the tab goes by its muscles; one that isn't there counts as abs only when its own name says so ("Ab wheel", "Oblique crunch"), like the phone's last fallback. */
+function isAbsExerciseName_(name, known) {
+  const key = String(name || "").trim().toLowerCase();
+  if (known && key in known) return known[key];
+  return /\b(abs?|obliques?)\b/.test(key);
 }
 
 const SCHEDULE_DAYS_ = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const SCHEDULE_FULL_DAYS_ = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
-/** "A", "B" or null (no A/B weeks) for a "YYYY-MM-DD" date, given a program from programFor_. */
+/** What was picked for the week a date is in ({ week, order }), or null. */
+function scheduleChoice_(program, date) {
+  if (!program.length || !program[0].ab || !program[0].choices) return null;
+  return program[0].choices[MacroCore.mondayOf(date)] || null;
+}
+
+/** "A", "B" or null (no A/B weeks) for a "YYYY-MM-DD" date, given a program from programFor_. A pick for that week comes first. */
 function scheduleWeek_(program, date) {
   if (!program.length || !program[0].ab) return null;
+  const pick = scheduleChoice_(program, date);
+  if (pick) return pick.week;
   const weekIdx = (ymd) => {
     const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(ymd || ""));
     return m ? Math.floor((Math.floor(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) / 86400000) + 3) / 7) : NaN;
@@ -3899,15 +3981,83 @@ function scheduleWeek_(program, date) {
   return (((w - a) % 2) + 2) % 2 === 0 ? "A" : "B";
 }
 
-/** The names of the workouts scheduled on a date (A/B weeks included). */
+/** 1 or 2: an A week runs order 2 only when it was picked for that week and the program has one. */
+function scheduleOrder_(program, date) {
+  if (!program.length || !program[0].order2 || scheduleWeek_(program, date) !== "A") return 1;
+  const pick = scheduleChoice_(program, date);
+  return pick && pick.week === "A" && pick.order === 2 ? 2 : 1;
+}
+
+function scheduleDaysFor_(w, week, order) {
+  if (week === "B") return w.daysB || [];
+  if (week === "A" && order === 2) return w.daysA2 || [];
+  return w.days || [];
+}
+
+/** The names of the workouts scheduled on a date (A/B weeks, a picked week and order 2 included). */
 function scheduledOn_(program, date) {
   const week = scheduleWeek_(program, date);
+  const order = scheduleOrder_(program, date);
   const abbr = SCHEDULE_DAYS_[new Date(date + "T00:00:00Z").getUTCDay()];
-  return program.filter((w) => (week === "B" ? w.daysB : w.days).indexOf(abbr) >= 0).map((w) => w.name);
+  return program.filter((w) => scheduleDaysFor_(w, week, order).indexOf(abbr) >= 0).map((w) => w.name);
+}
+
+/**
+ * Abs that move for recovery (2026-12-21): the same rule as WorkoutSchedule.absLayout in card/sheet.js (the tests hold the
+ * two to the same answers). days = 7 lists (Mon..Sun) of { name, abs: [exercise names] }.
+ */
+function absLayout_(days) {
+  const blocks = [];
+  days.forEach((list, i) => list.forEach((w) => { if (w.abs.length) blocks.push({ day: i, name: w.name, abs: w.abs.slice() }); }));
+  const N = blocks.length;
+  const training = [];
+  days.forEach((list, i) => { if (list.length) training.push(i); });
+  const natural = training.filter((i) => days[i].some((w) => w.abs.length));
+  const pickFrom = (lists) => {
+    const chosen = [];
+    lists.forEach((list) => list.forEach((i) => {
+      if (chosen.length < N && chosen.indexOf(i) < 0 && !chosen.some((c) => Math.abs(c - i) === 1)) chosen.push(i);
+    }));
+    return chosen.sort((a, b) => a - b);
+  };
+  let chosen = pickFrom([natural, training]);
+  const plain = pickFrom([training]);
+  if (plain.length > chosen.length) chosen = plain;
+  const used = blocks.map(() => false);
+  const out = days.map(() => ({ drop: [], add: null }));
+  chosen.forEach((i) => {
+    if (natural.indexOf(i) < 0) return;
+    blocks.forEach((b, k) => { if (b.day === i) used[k] = true; });
+  });
+  chosen.forEach((i) => {
+    if (natural.indexOf(i) >= 0) return;
+    const k = used.indexOf(false);
+    if (k < 0) return;
+    used[k] = true;
+    out[i].add = { workout: days[i][days[i].length - 1].name, from: blocks[k].name, fromDay: blocks[k].day, abs: blocks[k].abs };
+    blocks[k].movedTo = i;
+  });
+  blocks.forEach((b) => {
+    if (chosen.indexOf(b.day) >= 0) return;
+    out[b.day].drop.push({ workout: b.name, abs: b.abs, movedTo: b.movedTo === undefined ? null : b.movedTo });
+  });
+  return { n: N, fit: chosen.length, absDays: chosen, days: out, changed: out.some((d) => d.drop.length || d.add) };
+}
+
+/** Where abs go in the week a date is in, for the copilot: null when the switch is off or nothing moves. known = absExerciseNames_(). */
+function absWeek_(program, date, known) {
+  if (!program.length || !program[0].moveAbs) return null;
+  const monday = MacroCore.mondayOf(date);
+  const absOf = {};
+  program.forEach((w) => { absOf[w.name] = w.exercises.filter((e) => isAbsExerciseName_(e.name, known)).map((e) => e.name); });
+  const plan = absLayout_([0, 1, 2, 3, 4, 5, 6].map((k) => scheduledOn_(program, MacroCore.addDays(monday, k)).map((n) => ({ name: n, abs: absOf[n] || [] }))));
+  if (!plan.changed) return null;
+  plan.monday = monday;
+  return plan;
 }
 
 function programHasDays_(program) {
-  return program.some((w) => w.days.length || w.daysB.length);
+  return program.some((w) => w.days.length || w.daysB.length || (w.daysA2 || []).length);
 }
 
 const programMemo_ = {}; // one read of the CRM program per slug per run
@@ -4075,6 +4225,16 @@ function fuelDayCheck(slugArg) {
   return lines.join("\n");
 }
 
+/** absWeek_ for the copilot, never failing it: null when abs don't move or the Exercises tab can't be read. */
+function absPlanSafe_(program, date) {
+  try {
+    return program.length && program[0].moveAbs ? absWeek_(program, date, absExerciseNames_()) : null;
+  } catch (err) {
+    console.error("Abs plan unavailable", err && err.message);
+    return null;
+  }
+}
+
 /** Everything the copilot knows about their training, worked out from their own rows. */
 function trainingSnapshot_(member, date) {
   const slug = String(member.slug);
@@ -4104,6 +4264,9 @@ function trainingSnapshot_(member, date) {
     todayWorkouts: Array.from(new Set(todayRows.map((r) => r.workout).filter(Boolean))),
     scheduledToday: scheduledOn_(program, date),
     week: scheduleWeek_(program, date),
+    order: scheduleOrder_(program, date),
+    picked: !!scheduleChoice_(program, date),
+    abs: absPlanSafe_(program, date),
     hasSchedule: programHasDays_(program),
     upcoming: [0, 1, 2, 3, 4, 5, 6].map((i) => {
       const d = MacroCore.addDays(date, i);
@@ -4124,11 +4287,20 @@ function trainingLines_(snap, date) {
   if (snap.program.length) {
     lines.push("Their program (assigned workouts):");
     snap.program.slice(0, 10).forEach((w) => {
-      lines.push("- " + w.name + (w.ab ? " (week A: " + (w.days.join("/") || "rest") + "; week B: " + (w.daysB.join("/") || "rest") + ")" : w.days.length ? " (" + w.days.join("/") + ")" : "") + ": " + w.exercises.slice(0, 14).map((e) => e.name + (e.sets ? " " + e.sets + "x" + (e.reps || "") : "")).join(", "));
+      lines.push("- " + w.name + (w.ab ? " (week A: " + (w.days.join("/") || "rest") + (w.order2 ? "; week A run in order 2: " + ((w.daysA2 || []).join("/") || "rest") : "") + "; week B: " + (w.daysB.join("/") || "rest") + ")" : w.days.length ? " (" + w.days.join("/") + ")" : "") + ": " + w.exercises.slice(0, 14).map((e) => e.name + (e.sets ? " " + e.sets + "x" + (e.reps || "") : "")).join(", "));
     });
   }
   if (snap.hasSchedule) {
-    lines.push((snap.week ? "Their program runs in alternating A and B weeks; this week is week " + snap.week + ". " : "") + "Next 7 days in their program (rest = nothing scheduled): " + snap.upcoming.map((u) => u.day + (snap.week ? " (" + u.week + ")" : "") + " " + (u.workouts.join(" + ") || "rest")).join("; ") + ".");
+    lines.push((snap.week ? "Their program runs in alternating A and B weeks; this week is week " + snap.week + (snap.week === "A" && snap.order === 2 ? " run in order 2" : "") + (snap.picked ? " (they picked it for this week)" : "") + ". " : "") + "Next 7 days in their program (rest = nothing scheduled): " + snap.upcoming.map((u) => u.day + (snap.week ? " (" + u.week + ")" : "") + " " + (u.workouts.join(" + ") || "rest")).join("; ") + ".");
+    if (snap.abs) {
+      const day = (i) => SCHEDULE_FULL_DAYS_[(i + 1) % 7];
+      const moves = [];
+      snap.abs.days.forEach((d, i) => {
+        if (d.add) moves.push(d.add.from + "'s abs move to " + day(i) + " (" + d.add.workout + ")");
+        d.drop.forEach((x) => { if (x.movedTo === null) moves.push(x.workout + "'s abs are left out on " + day(i)); });
+      });
+      lines.push("Abs move for recovery this week (no two abs days in a row): abs on " + snap.abs.absDays.map(day).join(", ") + (moves.length ? "; " + moves.join("; ") : "") + ".");
+    }
   }
   lines.push("Training today (" + date + "): " + (snap.trainedToday ? "already trained" + (snap.todayWorkouts.length ? " (" + snap.todayWorkouts.join(", ") + ")" : "") : "nothing logged yet") + (snap.scheduledToday.length ? "; scheduled: " + snap.scheduledToday.join(", ") : snap.program.length ? "; nothing scheduled today in their program" : "") + ".");
   if (sm.hasData) {

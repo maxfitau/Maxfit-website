@@ -1536,3 +1536,32 @@
   color: var(--red);
   border-color: var(--red);
 }
+
+/* Order 2 of an A week, "Move abs for recovery" and the recovery check (2026-12-21). */
+.builder__switch {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin: 14px 0 4px;
+  min-height: 48px;
+  cursor: pointer;
+  font-size: 16px;
+  color: var(--text);
+}
+.builder__switch input { width: 24px; height: 24px; margin: 12px 0 0 0; accent-color: var(--red); flex: none; }
+.builder__switch span { display: grid; gap: 4px; padding: 10px 0; }
+.builder__switch small { font-size: 14px; color: var(--grey-light); line-height: 1.35; }
+.builder__recovery {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  font-size: 16px;
+  line-height: 1.4;
+  color: var(--text);
+}
+.builder__recovery h3 { margin: 0 0 6px; font-size: 16px; font-weight: 700; }
+.builder__recovery ul { margin: 0; padding-left: 18px; }
+.builder__recovery li { margin: 4px 0; }
+.builder__recovery p { margin: 0; color: var(--grey-light); }
