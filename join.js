@@ -175,4 +175,19 @@ els.form.addEventListener("submit", async (event) => {
   els.success.hidden = false;
 });
 
+/*
+ * Partner offers (2026-12-22): links from the Bin Bright website open with
+ * ?src=binbright, so show the BINBRIGHT deal. A client's referral banner,
+ * if there is one, replaces this once it loads.
+ */
+const SOURCE_OFFERS = {
+  binbright: "Bin Bright code BINBRIGHT: 50% off your first session",
+};
+(function showOfferBanner() {
+  const offer = SOURCE_OFFERS[sourceTag()];
+  if (!offer) return;
+  els.referral.textContent = offer;
+  els.referral.hidden = false;
+})();
+
 showReferralBanner();
