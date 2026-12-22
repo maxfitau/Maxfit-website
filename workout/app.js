@@ -3493,7 +3493,7 @@ function buildWeighInSection_(ctx) {
   });
 
   // Take off the food still on board, unless this is an edit of a reading already saved today.
-  const food = BodyWeight.onDay(date, gym) ? null : BodyWeight.foodControl(input);
+  const food = BodyWeight.onDay(date, gym) ? null : BodyWeight.foodControl(input, gym);
   if (food) wrap.append(food.el);
   ctx.weighIn = { input, gym, date, food };
   return wrap;
@@ -3507,9 +3507,11 @@ async function saveWeighIn_(ctx) {
   if (res.error || res.kg == null) return `Bodyweight not saved. ${res.error}`;
   try {
     const foodKg = w.food ? w.food.getFoodKg() : 0;
-    const out = await BodyWeight.save({ kg: res.kg, date: w.date, gym: w.gym, foodKg });
-    const real = foodKg > 0 ? Math.round((res.kg - foodKg) * 10) / 10 : res.kg;
-    const detail = foodKg > 0 ? ` (scale ${res.kg}, food −${foodKg})` : "";
+    const shoesKg = w.food && w.food.getShoesKg ? w.food.getShoesKg() : 0;
+    const out = await BodyWeight.save({ kg: res.kg, date: w.date, gym: w.gym, foodKg, shoesKg });
+    const real = foodKg > 0 || shoesKg > 0 ? Math.round((res.kg - foodKg - shoesKg) * 10) / 10 : res.kg;
+    const bits = [].concat(foodKg > 0 ? [`food −${foodKg}`] : [], shoesKg > 0 ? [`shoes −${shoesKg}`] : []);
+    const detail = bits.length ? ` (scale ${res.kg}, ${bits.join(", ")})` : "";
     return out.pending ? `Bodyweight ${real} kg${detail} will save when you have signal.` : `Bodyweight ${real} kg${detail} saved${w.gym ? ` for ${w.gym}` : ""}.`;
   } catch (err) {
     return "Bodyweight couldn't be saved.";

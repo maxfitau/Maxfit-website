@@ -389,6 +389,15 @@
   eq("balance: cardio before today counts in the week", C.weekBalance({ "2026-12-21": { kcal: 3010 } }, bh, "2026-12-22", Object.assign({ cardio: { "2026-12-21": 360 } }, bOpts)).delta, 0);
   eq("week line: logged so far against the week's own targets", C.weekLine({ "2026-12-21": { kcal: 2850 }, "2026-12-22": { kcal: 1000 } }, bh, "2026-12-22", bOpts), { eaten: 3850, target: 17750, weekStart: "2026-12-21" });
   eq("shiftTarget: no change for 0", C.shiftTarget({ kcal: 2000, protein_g: 150, carbs_g: 200, fat_g: 60 }, 0), { kcal: 2000, protein_g: 150, carbs_g: 200, fat_g: 60 });
+  // Scale check (2026-12-22): two weeks running more than 0.25 kg a week off the goal pace.
+  const scalePts = (a) => a.map(([date, kg]) => ({ date: date, kg: kg }));
+  const steady = scalePts([["2026-12-02", 82], ["2026-12-05", 82], ["2026-12-09", 82], ["2026-12-12", 82], ["2026-12-16", 82], ["2026-12-19", 82]]);
+  eq("scale: holding steady on a -0.5 pace offers 100 less", C.scaleCheck(steady, -0.5, "2026-12-22"), { direction: "down", kcal: 100, weeks: [0, 0], pace: -0.5 });
+  eq("scale: on pace, nothing", C.scaleCheck(steady, 0, "2026-12-22"), null);
+  eq("scale: losing 1 kg a week on a -0.5 pace offers more", C.scaleCheck(scalePts([["2026-12-02", 84], ["2026-12-05", 84], ["2026-12-09", 83], ["2026-12-12", 83], ["2026-12-16", 82], ["2026-12-19", 82]]), -0.5, "2026-12-22").direction, "up");
+  eq("scale: one week off pace isn't enough", C.scaleCheck(scalePts([["2026-12-02", 82], ["2026-12-05", 82], ["2026-12-09", 82], ["2026-12-12", 82], ["2026-12-16", 81.5], ["2026-12-19", 81.5]]), -0.5, "2026-12-22"), null);
+  eq("scale: a week needs two readings", C.scaleCheck(steady.filter((p) => p.date !== "2026-12-05"), -0.5, "2026-12-22"), null);
+  eq("scale: no pace, nothing", C.scaleCheck(steady, "", "2026-12-22"), null);
   truthy("core version is set", /^\d{8}[a-z]$/.test(C.CORE_VERSION));
 
   // --- report -------------------------------------------------------------------------
