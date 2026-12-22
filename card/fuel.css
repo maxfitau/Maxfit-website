@@ -1043,3 +1043,33 @@ html[data-theme] .fuel-sheet .tg-rest .rm-day { min-height: 48px; }
   margin: 0 0 8px;
   font-size: 16px;
 }
+
+/* Weight-trend offer (2026-12-22): shown on today when the 7-day average has been off pace for two weeks.
+   Nothing changes until the member taps the first button. 16px text, 48px buttons. */
+.fx-scale {
+  margin: 0 0 var(--s3);
+}
+.fx-scale h2 {
+  margin: 0 0 6px;
+  font-size: 18px;
+}
+.fx-scale p {
+  margin: 0 0 8px;
+  font-size: 16px;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+.fx-scale__nums b {
+  color: var(--text);
+}
+.fx-scale__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 10px;
+}
+.fx-scale__actions .fuel-btn {
+  flex: 1 1 140px;
+  width: auto;
+  min-height: 48px;
+}

@@ -100,7 +100,7 @@ const BodyWeight = (function () {
           const reply =
             item.op === "delete"
               ? await MacroApi.call("deleteWeight", { date: item.date, gym: item.gym })
-              : await MacroApi.call("logWeight", Object.assign({ kg: item.kg, date: item.date, gym: item.gym }, item.foodKg > 0 ? { foodKg: item.foodKg } : {}));
+              : await MacroApi.call("logWeight", Object.assign({ kg: item.kg, date: item.date, gym: item.gym }, item.foodKg > 0 ? { foodKg: item.foodKg } : {}, item.shoesKg > 0 ? { shoesKg: item.shoesKg } : {}));
           if (reply && Array.isArray(reply.weighIns)) {
             // The server's list is the truth, plus anything still waiting behind this one.
             list = reply.weighIns;
@@ -127,8 +127,11 @@ const BodyWeight = (function () {
     list = list.filter((r) => !(r.date === item.date && sameGym(r.gym, item.gym)));
     if (item.op !== "delete") {
       const food = item.foodKg > 0 ? item.foodKg : 0;
-      const real = { date: item.date, kg: Math.round((item.kg - food) * 10) / 10, by: "client", gym: item.gym || "" };
-      if (food) Object.assign(real, { rawKg: item.kg, foodKg: food });
+      const shoes = item.shoesKg > 0 ? item.shoesKg : 0;
+      const real = { date: item.date, kg: Math.round((item.kg - food - shoes) * 10) / 10, by: "client", gym: item.gym || "" };
+      if (food || shoes) real.rawKg = item.kg;
+      if (food) real.foodKg = food;
+      if (shoes) real.shoeKg = shoes;
       list.push(real);
     }
     sortList();
@@ -164,7 +167,23 @@ const BodyWeight = (function () {
   // reading after lunch lines up with one before breakfast. Each scale still reads a bit differently:
   // that's why readings are kept per gym.
 
-  let lastQuote = null; // { at, food }
+  let lastQuote = null; // { at, food, shoes }
+
+  // Shoes (2026-12-22, Max): gym weigh-ins are usually in shoes, so their weight comes off. The server sends this
+  // person's own shoe weight with the quote (set in Fuel settings); kept on the phone so it works offline.
+  const SHOE_KEY = "maxfitShoeKg";
+  const SHOE_DEFAULT = 0.8;
+  function shoeKg() {
+    const q = lastQuote && lastQuote.shoes ? Number(lastQuote.shoes.kg) : NaN;
+    if (isFinite(q) && q >= 0) return q;
+    try {
+      const saved = Number(localStorage.getItem(SHOE_KEY));
+      if (localStorage.getItem(SHOE_KEY) !== null && saved >= 0) return saved;
+    } catch (err) {
+      // no storage: the usual pair
+    }
+    return SHOE_DEFAULT;
+  }
 
   /** { kg, items, lastHours } for right now, or null (offline, or no Fuel link). Cached for a minute. */
   async function quote() {
@@ -172,7 +191,14 @@ const BodyWeight = (function () {
     if (lastQuote && Date.now() - lastQuote.at < 60000) return lastQuote.food;
     try {
       const reply = await MacroApi.call("weightQuote");
-      lastQuote = { at: Date.now(), food: reply.food || null };
+      lastQuote = { at: Date.now(), food: reply.food || null, shoes: reply.shoes || null };
+      if (reply.shoes && Number(reply.shoes.kg) >= 0) {
+        try {
+          localStorage.setItem(SHOE_KEY, String(reply.shoes.kg));
+        } catch (err) {
+          // fine
+        }
+      }
       return lastQuote.food;
     } catch (err) {
       return null;
@@ -183,7 +209,19 @@ const BodyWeight = (function () {
    * The "take off food still on board" tick under a weigh-in box. Hidden until the estimate arrives (and
    * when there's under 0.1 kg to take off). getFoodKg() is what to send with the save: 0 when it's off.
    */
-  function foodControl(input) {
+  function foodControl(input, gym) {
+    // Shoes first, shown straight away (ticked unless they're weighing at home or the park).
+    const shoesRow = document.createElement("label");
+    shoesRow.className = "bw-food__row bw-shoes";
+    const shoesBox = document.createElement("input");
+    shoesBox.type = "checkbox";
+    shoesBox.checked = !/^(home|park)$/i.test(String(gym || "").trim());
+    const shoesText = document.createElement("span");
+    const paintShoes = () => (shoesText.textContent = `Weighed in shoes: take off ${fmt(shoeKg())} kg`);
+    paintShoes();
+    shoesRow.append(shoesBox, shoesText);
+    const outer = document.createElement("div");
+    outer.className = "bw-adjust";
     const wrap = document.createElement("div");
     wrap.className = "bw-food";
     wrap.hidden = true;
@@ -203,15 +241,22 @@ const BodyWeight = (function () {
     let food = null;
     const update = () => {
       const res = check(input.value, "", "");
-      const on = !wrap.hidden && box.checked && food;
-      if (!on || res.kg == null) {
+      const foodOff = !wrap.hidden && box.checked && food ? food.kg : 0;
+      const shoesOff = shoesBox.checked ? shoeKg() : 0;
+      if (!(foodOff || shoesOff) || res.kg == null) {
         real.hidden = true;
         return;
       }
-      real.textContent = `Real weight about ${fmt(Math.max(KG_MIN, res.kg - food.kg))} kg (scale ${fmt(res.kg)}, food −${fmt(food.kg)})`;
+      const parts = [`scale ${fmt(res.kg)}`].concat(foodOff ? [`food −${fmt(foodOff)}`] : [], shoesOff ? [`shoes −${fmt(shoesOff)}`] : []);
+      real.textContent = `Real weight about ${fmt(Math.max(KG_MIN, res.kg - foodOff - shoesOff))} kg (${parts.join(", ")})`;
       real.hidden = false;
     };
+    // The real-weight line sits under both ticks.
+    wrap.removeChild(real);
+    outer.append(shoesRow, wrap, real);
     quote().then((q) => {
+      paintShoes();
+      update();
       if (!q || !(q.kg >= 0.1)) return;
       food = q;
       text.textContent = `Take off food still on board: −${fmt(q.kg)} kg`;
@@ -220,8 +265,13 @@ const BodyWeight = (function () {
       update();
     });
     box.addEventListener("change", update);
+    shoesBox.addEventListener("change", update);
     input.addEventListener("input", update);
-    return { el: wrap, getFoodKg: () => (!wrap.hidden && box.checked && food ? food.kg : 0) };
+    return {
+      el: outer,
+      getFoodKg: () => (!wrap.hidden && box.checked && food ? food.kg : 0),
+      getShoesKg: () => (shoesBox.checked ? shoeKg() : 0),
+    };
   }
 
   /** The latest reading on this gym's scale before `date` (or ever), for the hint. */
@@ -250,9 +300,10 @@ const BodyWeight = (function () {
 
   /** Saves (or replaces) the reading for this day and scale. Shown straight away; sent when there's signal.
    *  kg is what the scale said; foodKg (optional) is the food-on-board estimate the server takes off it. */
-  async function save({ kg, date, gym, foodKg }) {
+  async function save({ kg, date, gym, foodKg, shoesKg }) {
     const item = { op: "save", id: who().id, kg: kg, date: date, gym: gym || "", t: Date.now() + Math.random() };
     if (foodKg > 0) item.foodKg = foodKg;
+    if (shoesKg > 0) item.shoesKg = shoesKg;
     applyLocal(item);
     writeCache();
     writeQueue(readQueue().concat(item));
@@ -311,10 +362,10 @@ const BodyWeight = (function () {
       const where = document.createElement("small");
       where.textContent = [label(r.gym), options.showDate === false ? "" : dayText(r.date)].filter(Boolean).join(" · ");
       text.append(kg, where);
-      if (r.foodKg > 0) {
+      if (r.foodKg > 0 || r.shoeKg > 0) {
         const food = document.createElement("small");
         food.className = "bw-row__food";
-        food.textContent = `Scale ${fmt(r.rawKg)} kg, food −${fmt(r.foodKg)} kg`;
+        food.textContent = [`Scale ${fmt(r.rawKg)} kg`].concat(r.foodKg > 0 ? [`food −${fmt(r.foodKg)} kg`] : [], r.shoeKg > 0 ? [`shoes −${fmt(r.shoeKg)} kg`] : []).join(", ");
         text.append(food);
       }
       const actions = document.createElement("div");
