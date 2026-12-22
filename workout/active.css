@@ -888,6 +888,19 @@ html[data-theme] .workout__rest[hidden] {
   display: none;
 }
 
+/* Where the rest timer sits: just above the bottom nav, set here and nowhere else (2026-12-22).
+   It used to be measured in app.js from window.innerHeight and the nav's position; on a phone
+   those can disagree for a moment when it turns sideways and back, the address bar slides or the
+   keyboard opens, and the bar was left stuck halfway up the screen. !important beats the inline
+   value an older cached app.js may still set. Same sum as the "in progress" bar in ds.css. */
+html[data-theme] .workout__rest {
+  bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + var(--s2)) !important;
+}
+
+html[data-theme] body:not(.has-nav) .workout__rest {
+  bottom: calc(env(safe-area-inset-bottom) + var(--s3)) !important;
+}
+
 html[data-theme] .workout__rest-icon {
   display: flex;
   color: var(--red-text);

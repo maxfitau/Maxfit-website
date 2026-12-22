@@ -286,11 +286,15 @@ function restTick_() {
   els.restValue.textContent = formatRest(restRemaining);
 }
 
-/** Keeps the floating bar clear of the bottom-nav pill, measured rather than guessed — the pill's real height and safe-area offset vary by device, same approach bottom-nav.js uses for its own spacer. */
+/**
+ * The bar's place just above the bottom nav is set in active.css alone (fixed 2026-12-22).
+ * It used to be measured here from window.innerHeight and the nav's position, but on a phone
+ * those two can disagree for a moment (turning sideways and back, the address bar sliding,
+ * the keyboard), and the bar was then left stuck halfway up the screen. This only clears any
+ * old measured value.
+ */
 function positionRestTimer() {
-  const nav = document.querySelector(".bottom-nav");
-  if (!nav) return;
-  els.restTimer.style.bottom = `${window.innerHeight - nav.getBoundingClientRect().top + 10}px`;
+  els.restTimer.style.bottom = "";
 }
 
 /** options (a superset's rest): { seconds, label } — its own length, and what the bar says. */
@@ -354,9 +358,6 @@ if (els.restPause) {
 }
 if (els.restReset) els.restReset.addEventListener("click", () => startRestTimer(restIsOneOff ? { seconds: restTargetSeconds } : undefined));
 els.restClose.addEventListener("click", stopRestTimer);
-window.addEventListener("resize", () => {
-  if (!els.restTimer.hidden) positionRestTimer();
-});
 
 function formatWeight(n) {
   return Number.isInteger(n) ? String(n) : n.toFixed(1);
