@@ -84,7 +84,7 @@
  * or change rows carrying their own id.
  */
 
-const MACROS_VERSION = "2026-12-22s"; // "s": stage 1 Supabase on top of the A/B week-choice (2026-12-21w) and Fuel days/cardio builds
+const MACROS_VERSION = "2026-12-25s"; // "s": stage 1 Supabase on top of what went live 2026-12-22 (Macros 2026-12-22a)
 const TIMEZONE = "Australia/Sydney";
 const MAIN_SESSIONS_GID = 1169726169; // "Sessions Remaining" in the CRM sheet
 const CARD_URL = "https://maxfit.now/card/";
@@ -121,6 +121,10 @@ const TABS = {
       "friends_price",
       // Weekly balance (2026-12-21): Y = today's calories move a little with the rest of the week. Exempt members only, off by default.
       "weekly_balance",
+      // Scale check (2026-12-22): "YYYY-MM-DD|yes" or "|no", the last time they answered the 100 kcal offer.
+      "scale_check",
+      // Shoes (2026-12-22): what their shoes weigh in kg, taken off gym weigh-ins. Blank = the usual pair (SHOE_KG_DEFAULT_).
+      "shoe_kg",
     ],
     text: ["slug", "key", "trial_started", "plan_until", "comp_until", "disclaimer_accepted"],
   },
@@ -202,7 +206,8 @@ const TABS = {
     name: "Weights",
     // gym (2026-12-12): which gym's scale (or "Home") the reading was on, blank = not saved (every older row).
     // raw_kg / food_kg (2026-12-14): the scale reading and the food-on-board estimate taken off it; kg is the "real" weight everything else uses.
-    headers: ["id", "slug", "date", "kg", "by", "created_at", "gym", "raw_kg", "food_kg"],
+    // shoe_kg (2026-12-22): the shoes taken off the reading (kg = raw_kg - food_kg - shoe_kg).
+    headers: ["id", "slug", "date", "kg", "by", "created_at", "gym", "raw_kg", "food_kg", "shoe_kg"],
     text: ["id", "slug", "date", "gym"],
   },
   targetHistory: {
@@ -347,6 +352,7 @@ const MEMBER_ACTIONS = {
   memoryDelete: actionMemoryDelete_,
   scheduleInfo: actionScheduleInfo_,
   cardioSave: actionCardioSave_,
+  scaleCheckAnswer: actionScaleCheckAnswer_,
   cardioDelete: actionCardioDelete_,
 };
 
@@ -641,6 +647,8 @@ function targetsFor_(slug) {
     updated_at: row.updated_at,
     goal_weight_kg: Number(row.goal_weight_kg) || null,
     weekly_rate_kg: Number(row.weekly_rate_kg) || null,
+    // 2026-12-22: the goal pace including 0 (holding steady); null = none set.
+    pace: row.weekly_rate_kg === "" || row.weekly_rate_kg == null || !isFinite(Number(row.weekly_rate_kg)) ? null : Number(row.weekly_rate_kg),
   };
 }
 
@@ -974,6 +982,7 @@ function actionMe_(payload, member) {
     weekLine: days.weekLine,
     cardio: cardioFor_(slug, MacroCore.addDays(MacroCore.mondayOf(todaySydney_()), -7)),
     cardioKg: member.scope_exempt === "Y" ? cardioWeight_(slug) : null,
+    scaleOffer: scaleOfferFor_(member),
     // This project's pasted copy of card/macros-core.js (MacrosCore.gs), so Settings can show whether it's current.
     coreVersion: MacroCore.CORE_VERSION || "",
     restPlan: restPlanFor_(slug),
@@ -1158,6 +1167,12 @@ function actionSaveTargets_(payload, member) {
       coach_approved: "",
       updated_at: nowStamp_(),
     };
+    // Goal pace (2026-12-22, exempt members): kg a week, 0 = holding steady, "" = none. Left out = unchanged.
+    if (exempt && Object.prototype.hasOwnProperty.call(payload, "pace")) {
+      const pace = payload.pace === "" || payload.pace == null ? "" : Math.round(Number(payload.pace) * 100) / 100;
+      if (pace !== "" && !(Math.abs(pace) <= COPILOT_MAX_PACE_KG)) throw userError_("bad_pace", "Pick a pace between losing and gaining 1 kg a week.");
+      row.weekly_rate_kg = pace;
+    }
     if (existing) updateRow_("targets", existing._row, row);
     else appendRow_("targets", row);
     recordTargetHistory_(slug, row, "client", hasRest ? { rest: rest } : undefined);
@@ -1213,6 +1228,68 @@ function actionCardioSave_(payload, member) {
   const kcal = exempt && kg ? MacroCore.cardioKcal({ zone: zone, minutes: minutes }, kg) : "";
   withLock_(() => appendRow_("cardio", { id: Utilities.getUuid(), slug: slug, date: date, activity: activity, zone: zone, minutes: minutes, kcal: kcal, kg_used: exempt && kg ? kg : "", created_at: nowStamp_() }));
   return Object.assign({ cardio: cardioFor_(slug, MacroCore.addDays(MacroCore.mondayOf(today), -7)), noWeight: exempt && !kg }, planReply_(slug, payload.date));
+}
+
+// ---------------------------------------------------------------------------
+// Scale check (2026-12-22, Max said yes): when the 7-day average weight has been more than 0.25 kg a week off their goal
+// pace for two weeks running, Fuel offers 100 kcal a day more or less (training and rest numbers both). Exempt members
+// only (a personal calorie change), never with weight hidden, never within 14 days of a change to their targets or of
+// their last answer, and never under 1,200 kcal. Nothing changes until they accept.
+// ---------------------------------------------------------------------------
+const SCALE_QUIET_DAYS_ = 14;
+
+/** The offer for today, or null: { direction, kcal, weeks, pace, now: { kcal, rest_kcal }, next: { kcal, rest_kcal } }. */
+function scaleOfferFor_(member) {
+  if (!member || member.scope_exempt !== "Y" || member.hide_weight === "Y") return null;
+  const slug = String(member.slug);
+  const today = todaySydney_();
+  const quietFrom = MacroCore.addDays(today, -(SCALE_QUIET_DAYS_ - 1));
+  const answered = String(member.scale_check || "").slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(answered) && answered >= quietFrom) return null;
+  const t = targetsFor_(slug);
+  if (!t || t.pace == null || !(t.kcal > 0)) return null;
+  const history = historyFor_(slug).filter((h) => !h.only_date);
+  const last = history.length ? history[history.length - 1] : null;
+  if (last && last.effective_date >= quietFrom) return null; // their numbers changed recently: give them time to work
+  // The trend compares readings with the shoes left on (kg + shoe_kg), so the day shoes started coming off (2026-12-22)
+  // doesn't look like a 0.8 kg drop. Shoes are the same on both sides of a week, so they cancel out of the trend.
+  const asWeighed = readRows_("weights")
+    .filter((w) => String(w.slug) === slug && Number(w.kg) > 0)
+    .map((w) => Object.assign({}, w, { kg: Number(w.kg) + (Number(w.shoe_kg) > 0 ? Number(w.shoe_kg) : 0) }));
+  const offer = MacroCore.scaleCheck(weightsFor_(slug, asWeighed), t.pace, today);
+  if (!offer) return null;
+  const step = offer.direction === "down" ? -offer.kcal : offer.kcal;
+  const rest = restPlanFor_(slug);
+  if (t.kcal + step < MacroCore.MIN_TARGET_KCAL || (rest && rest.kcal + step < MacroCore.MIN_TARGET_KCAL)) return null;
+  return Object.assign({}, offer, {
+    now: { kcal: Math.round(t.kcal), rest_kcal: rest ? Math.round(rest.kcal) : null },
+    next: { kcal: Math.round(t.kcal + step), rest_kcal: rest ? Math.round(rest.kcal + step) : null },
+  });
+}
+
+/** { accept: true | false }. The offer is worked out again here (the phone is never trusted). */
+function actionScaleCheckAnswer_(payload, member) {
+  const slug = String(member.slug);
+  const offer = scaleOfferFor_(member);
+  if (!offer) throw userError_("no_offer", "There's no change to make right now.");
+  const today = todaySydney_();
+  withLock_(() => {
+    if (payload.accept === true) {
+      const t = targetsFor_(slug);
+      const step = offer.direction === "down" ? -offer.kcal : offer.kcal;
+      const main = MacroCore.shiftTarget({ kcal: t.kcal, protein_g: t.protein_g, carbs_g: t.carbs_g, fat_g: t.fat_g }, step);
+      const rest = restPlanFor_(slug);
+      const newRest = rest ? Object.assign(MacroCore.shiftTarget({ kcal: rest.kcal, protein_g: rest.protein_g, carbs_g: rest.carbs_g, fat_g: rest.fat_g }, step), { days: rest.days }) : null;
+      const existing = readRows_("targets").find((r) => String(r.slug) === slug);
+      const row = { slug: slug, kcal: main.kcal, protein_g: main.protein_g, carbs_g: main.carbs_g, fat_g: main.fat_g, set_by: "client", updated_at: nowStamp_() };
+      if (existing) updateRow_("targets", existing._row, row);
+      else appendRow_("targets", row);
+      recordTargetHistory_(slug, row, "scale check", { rest: newRest });
+    }
+    updateRow_("members", member._row, { scale_check: today + "|" + (payload.accept === true ? "yes" : "no") });
+  });
+  member.scale_check = today + "|" + (payload.accept === true ? "yes" : "no");
+  return Object.assign({ targets: targetsFor_(slug), restPlan: restPlanFor_(slug), scaleOffer: null }, planReply_(slug, payload.date));
 }
 
 /** Remove one of their own cardio sessions: { cardio_id }. */
@@ -1334,6 +1411,11 @@ function actionSetPrefs_(payload, member) {
   if (payload.hide_weight !== undefined) changes.hide_weight = payload.hide_weight ? "Y" : "N";
   // Weekly balance changes their calories, so it's only for members exempt from the scope-of-practice limits; ignored for anyone else.
   if (payload.weekly_balance !== undefined && member.scope_exempt === "Y") changes.weekly_balance = payload.weekly_balance ? "Y" : "N";
+  if (payload.shoe_kg !== undefined) {
+    const kg = Math.round(Number(payload.shoe_kg) * 10) / 10;
+    if (!(kg >= 0 && kg <= SHOE_KG_MAX_)) throw userError_("bad_shoes", "Enter what your shoes weigh, 0 to " + SHOE_KG_MAX_ + " kg.");
+    changes.shoe_kg = kg;
+  }
   if (Object.keys(changes).length) updateRow_("members", member._row, changes);
   Object.assign(member, changes);
   const out = { member: memberPayload_(member) };
@@ -1351,6 +1433,7 @@ function memberPayload_(member) {
     disclaimer_accepted: String(member.disclaimer_accepted || ""),
     scope_exempt: member.scope_exempt === "Y",
     weekly_balance: member.scope_exempt === "Y" && member.weekly_balance === "Y",
+    shoe_kg: shoeKgOf_(member),
   };
 }
 
@@ -4834,9 +4917,10 @@ function weighInsFor_(slug, rows) {
     .filter((w) => String(w.slug) === slug && Number(w.kg) > 0)
     .map((w) => {
       const out = { date: String(w.date), kg: Number(w.kg), by: String(w.by || ""), gym: String(w.gym || "") };
-      if (Number(w.food_kg) > 0) {
+      if (Number(w.food_kg) > 0 || Number(w.shoe_kg) > 0) {
         out.rawKg = Number(w.raw_kg);
-        out.foodKg = Number(w.food_kg);
+        if (Number(w.food_kg) > 0) out.foodKg = Number(w.food_kg);
+        if (Number(w.shoe_kg) > 0) out.shoeKg = Number(w.shoe_kg);
       }
       return out;
     })
@@ -4986,8 +5070,11 @@ function cleanWeightInput_(payload) {
 function upsertWeight_(slug, date, kg, by, gym, scale) {
   const key = gymKey_(gym);
   const name = cleanGym_(gym);
-  // scale: { raw_kg, food_kg } when the reading had food taken off it, else blanks (an old row, or an edit).
-  const extra = scale && scale.food_kg > 0 ? { raw_kg: scale.raw_kg, food_kg: scale.food_kg } : { raw_kg: "", food_kg: "" };
+  // scale: { raw_kg, food_kg, shoe_kg } when the reading had food or shoes taken off it, else blanks (an old row, or an edit).
+  const extra =
+    scale && (scale.food_kg > 0 || scale.shoe_kg > 0)
+      ? { raw_kg: scale.raw_kg, food_kg: scale.food_kg > 0 ? scale.food_kg : "", shoe_kg: scale.shoe_kg > 0 ? scale.shoe_kg : "" }
+      : { raw_kg: "", food_kg: "", shoe_kg: "" };
   withLock_(() => {
     const existing = readRows_("weights").find((w) => String(w.slug) === slug && String(w.date) === date && gymKey_(w.gym) === key);
     if (existing) updateRow_("weights", existing._row, Object.assign({ kg: kg, by: by, gym: name, created_at: nowStamp_() }, extra));
@@ -5011,7 +5098,26 @@ function foodOnBoardFor_(slug) {
 /** For the weigh-in screens, before they save: how much food is still on board now. No AI. */
 function actionWeightQuote_(payload, member) {
   const food = foodOnBoardFor_(String(member.slug));
-  return { food: { kg: food.kg, items: food.items, lastHours: food.lastHours } };
+  return { food: { kg: food.kg, items: food.items, lastHours: food.lastHours }, shoes: { kg: shoeKgOf_(member) } };
+}
+
+// Shoes (2026-12-22, Max: "take off shoes, whatever they weigh"). Gym weigh-ins are usually in shoes, so their weight comes
+// off the reading. A typical pair of gym trainers is about 0.8 kg; each person can set their own in Fuel settings.
+const SHOE_KG_DEFAULT_ = 0.8;
+const SHOE_KG_MAX_ = 2.5;
+
+function shoeKgOf_(member) {
+  const own = member && member.shoe_kg !== "" && member.shoe_kg != null ? Number(member.shoe_kg) : NaN;
+  return isFinite(own) && own >= 0 && own <= SHOE_KG_MAX_ ? Math.round(own * 10) / 10 : SHOE_KG_DEFAULT_;
+}
+
+/** Shoes to take off: payload.shoesKg is what the phone showed (kept for a reading saved offline); payload.shoes = true uses their setting. */
+function weighShoeKg_(payload, member) {
+  let kg = 0;
+  if (payload.shoes === true) kg = shoeKgOf_(member);
+  else if (payload.shoesKg != null) kg = Number(payload.shoesKg) || 0;
+  kg = Math.round(Math.max(0, Math.min(SHOE_KG_MAX_, kg)) * 10) / 10;
+  return kg >= 0.1 ? kg : 0;
 }
 
 /**
@@ -5034,8 +5140,10 @@ function actionLogWeight_(payload, member) {
   const w = cleanWeightInput_(payload);
   // w.kg is what the scale said; the stored kg is the "real" weight with the food on board taken off.
   const food = weighFoodKg_(payload, slug, w.date, w.kg);
-  upsertWeight_(slug, w.date, Math.round((w.kg - food) * 10) / 10, "client", payload.gym, { raw_kg: w.kg, food_kg: food });
-  return { weights: weightsFor_(slug), weightTrend: weightTrend_(slug), weighIns: weighInsReply_(member), foodKg: food };
+  // Shoes (2026-12-22) come off too, never taking the weight under 30 kg.
+  const shoes = Math.min(weighShoeKg_(payload, member), Math.max(0, Math.round((w.kg - food - 30) * 10) / 10));
+  upsertWeight_(slug, w.date, Math.round((w.kg - food - shoes) * 10) / 10, "client", payload.gym, { raw_kg: w.kg, food_kg: food, shoe_kg: shoes });
+  return { weights: weightsFor_(slug), weightTrend: weightTrend_(slug), weighIns: weighInsReply_(member), foodKg: food, shoeKg: shoes };
 }
 
 /** Every weigh-in with its gym, for the workout screens. */

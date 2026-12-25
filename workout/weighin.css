@@ -207,3 +207,6 @@
 .bw-food__row input { width: 22px; height: 22px; flex: none; accent-color: #e00000; }
 .bw-real { margin: 0; font-size: 16px; font-weight: 700; color: #fff; }
 .bw-row__food { display: block; font-size: 14px; opacity: 0.75; }
+/* Shoes tick (2026-12-22): sits above the food tick; the real-weight line sits under both. */
+.bw-adjust { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.bw-adjust .bw-food { margin-top: 0; }

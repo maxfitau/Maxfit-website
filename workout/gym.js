@@ -412,7 +412,7 @@ const GymPicker = (() => {
       };
     };
     const same = button("bw-btn", "", () => {});
-    const food = BodyWeight.foodControl(input); // takes off the food still on board, once the estimate arrives
+    const food = BodyWeight.foodControl(input, gym); // takes off shoes, and the food still on board once the estimate arrives
     const save = async () => {
       const res = BodyWeight.check(input.value, gym, date);
       if (!input.value.trim()) return done();
@@ -424,7 +424,7 @@ const GymPicker = (() => {
       }
       saveBtn.disabled = true;
       try {
-        await BodyWeight.save({ kg: res.kg, date, gym, foodKg: food.getFoodKg() });
+        await BodyWeight.save({ kg: res.kg, date, gym, foodKg: food.getFoodKg(), shoesKg: food.getShoesKg() });
       } catch (err) {
         // Queued on the phone either way; never in the way of the workout.
       }

@@ -286,11 +286,15 @@ function restTick_() {
   els.restValue.textContent = formatRest(restRemaining);
 }
 
-/** Keeps the floating bar clear of the bottom-nav pill, measured rather than guessed — the pill's real height and safe-area offset vary by device, same approach bottom-nav.js uses for its own spacer. */
+/**
+ * The bar's place just above the bottom nav is set in active.css alone (fixed 2026-12-22).
+ * It used to be measured here from window.innerHeight and the nav's position, but on a phone
+ * those two can disagree for a moment (turning sideways and back, the address bar sliding,
+ * the keyboard), and the bar was then left stuck halfway up the screen. This only clears any
+ * old measured value.
+ */
 function positionRestTimer() {
-  const nav = document.querySelector(".bottom-nav");
-  if (!nav) return;
-  els.restTimer.style.bottom = `${window.innerHeight - nav.getBoundingClientRect().top + 10}px`;
+  els.restTimer.style.bottom = "";
 }
 
 /** options (a superset's rest): { seconds, label } — its own length, and what the bar says. */
@@ -354,9 +358,6 @@ if (els.restPause) {
 }
 if (els.restReset) els.restReset.addEventListener("click", () => startRestTimer(restIsOneOff ? { seconds: restTargetSeconds } : undefined));
 els.restClose.addEventListener("click", stopRestTimer);
-window.addEventListener("resize", () => {
-  if (!els.restTimer.hidden) positionRestTimer();
-});
 
 function formatWeight(n) {
   return Number.isInteger(n) ? String(n) : n.toFixed(1);
@@ -3512,7 +3513,7 @@ function buildWeighInSection_(ctx) {
   });
 
   // Take off the food still on board, unless this is an edit of a reading already saved today.
-  const food = BodyWeight.onDay(date, gym) ? null : BodyWeight.foodControl(input);
+  const food = BodyWeight.onDay(date, gym) ? null : BodyWeight.foodControl(input, gym);
   if (food) wrap.append(food.el);
   ctx.weighIn = { input, gym, date, food };
   return wrap;
@@ -3526,9 +3527,11 @@ async function saveWeighIn_(ctx) {
   if (res.error || res.kg == null) return `Bodyweight not saved. ${res.error}`;
   try {
     const foodKg = w.food ? w.food.getFoodKg() : 0;
-    const out = await BodyWeight.save({ kg: res.kg, date: w.date, gym: w.gym, foodKg });
-    const real = foodKg > 0 ? Math.round((res.kg - foodKg) * 10) / 10 : res.kg;
-    const detail = foodKg > 0 ? ` (scale ${res.kg}, food −${foodKg})` : "";
+    const shoesKg = w.food && w.food.getShoesKg ? w.food.getShoesKg() : 0;
+    const out = await BodyWeight.save({ kg: res.kg, date: w.date, gym: w.gym, foodKg, shoesKg });
+    const real = foodKg > 0 || shoesKg > 0 ? Math.round((res.kg - foodKg - shoesKg) * 10) / 10 : res.kg;
+    const bits = [].concat(foodKg > 0 ? [`food −${foodKg}`] : [], shoesKg > 0 ? [`shoes −${shoesKg}`] : []);
+    const detail = bits.length ? ` (scale ${res.kg}, ${bits.join(", ")})` : "";
     return out.pending ? `Bodyweight ${real} kg${detail} will save when you have signal.` : `Bodyweight ${real} kg${detail} saved${w.gym ? ` for ${w.gym}` : ""}.`;
   } catch (err) {
     return "Bodyweight couldn't be saved.";
@@ -5132,7 +5135,7 @@ function showPicker(shared) {
     const pick = WeekChoice.build({
       slug: shared.clientSlug,
       schedule: shared.schedule,
-      apiUrl: APPS_SCRIPT_URL,
+      apiUrl: maxfitApiUrl(),
       onChange: () => {
         const names = WorkoutSchedule.scheduledOn(shared.schedule, sydneyDateStr());
         shared.todayWorkouts = new Set(shared.workoutNames.filter((n) => names.includes(n)));

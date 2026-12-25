@@ -677,7 +677,7 @@ function paintWeekButton_(data, summary) {
     const pick = WeekChoice.build({
       slug: data.clientSlug,
       schedule: summary.schedule,
-      apiUrl: BOOKING_API_URL,
+      apiUrl: maxfitApiUrl(), // the training API (Supabase once it is set up, Apps Script until then)
       onChange: () => {
         const day = WorkoutSchedule.today();
         const names = WorkoutSchedule.scheduledOn(summary.schedule, day);

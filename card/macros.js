@@ -101,6 +101,7 @@
     weekLine: null, // { eaten, target, weekStart }: this week so far against the week's own targets
     cardio: [], // cardio sessions from last Monday on: { id, date, activity, zone, minutes, kcal }
     cardioKg: null, // the weigh-in cardio estimates use (exempt members only)
+    scaleOffer: null, // 2026-12-22: { direction, kcal, weeks, pace, now, next } when the weight trend suggests a 100 kcal change
     versions: { backend: "", core: "" }, // the live Fuel backend and its MacrosCore.gs, for the line at the bottom of Settings
     restPlan: null,
     awaitingUpgrade: false,
@@ -296,6 +297,7 @@
     state.weekLine = data.weekLine || null;
     state.cardio = data.cardio || [];
     state.cardioKg = data.cardioKg || null;
+    state.scaleOffer = data.scaleOffer || null;
     state.versions = { backend: String(data.version || ""), core: String(data.coreVersion || "") };
     state.restPlan = data.restPlan || null;
     state.day = data.day;
@@ -650,6 +652,7 @@
         ${side}
       </section>
       ${skeleton ? "" : dayTagHtml()}
+      ${skeleton ? "" : scaleOfferHtml()}
       <section class="panel fx-macros" aria-label="Protein, carbohydrates and fat">${macros}</section>
       ${skeleton ? "" : cardioPanelHtml()}`;
   }
@@ -1183,6 +1186,7 @@
     else if (act === "targets") openTargets();
     else if (act === "plans") openUpsell();
     else if (act === "balance-info") openBalanceInfo();
+    else if (act === "scale-yes" || act === "scale-no") answerScale(act === "scale-yes", btn);
     else if (act === "cardio-add") openCardio();
     else if (act === "cardio-del") removeCardio(btn.dataset.id);
   });
@@ -1326,6 +1330,56 @@
         }
       });
     } catch (err) {
+      toast(err.message);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Scale check (2026-12-22, Max said yes): the server offers 100 kcal a day more or less when the 7-day average weight has
+  // been more than 0.25 kg a week off their goal pace for two weeks running. Nothing changes until they accept it.
+  // ---------------------------------------------------------------------------
+  function paceText(pace) {
+    if (!pace) return "holding steady";
+    return `${pace < 0 ? "losing" : "gaining"} ${kgText(Math.abs(pace))} kg a week`;
+  }
+
+  function weekMoveText(kg) {
+    if (Math.abs(kg) < 0.05) return "no change";
+    return `${kg < 0 ? "down" : "up"} ${kgText(Math.abs(kg))} kg`;
+  }
+
+  function scaleOfferHtml() {
+    const o = state.scaleOffer;
+    if (!o || !isToday()) return "";
+    const more = o.direction === "up";
+    const amount = hideKcal() ? (more ? "a little more food each day" : "a little less food each day") : `${int(o.kcal)} kcal ${more ? "more" : "less"} a day`;
+    const nums =
+      hideKcal() || !o.next
+        ? ""
+        : `<p class="fx-scale__nums">Training days ${int(o.now.kcal)} → <b>${int(o.next.kcal)}</b> kcal${o.next.rest_kcal ? ` · rest days ${int(o.now.rest_kcal)} → <b>${int(o.next.rest_kcal)}</b> kcal` : ""}</p>`;
+    return `<section class="panel fx-scale" aria-label="Weight trend">
+      <h2>Your weight trend</h2>
+      <p>Your 7-day average was ${weekMoveText(o.weeks[0])} and then ${weekMoveText(o.weeks[1])} over the last two weeks. Your goal is ${paceText(o.pace)}. Fuel suggests ${amount}, from carbs and fat.</p>
+      ${nums}
+      <div class="fx-scale__actions">
+        <button class="fuel-btn" type="button" data-act="scale-yes">${hideKcal() ? (more ? "Eat a little more" : "Eat a little less") : `${more ? "Add" : "Take off"} ${int(o.kcal)} kcal`}</button>
+        <button class="fuel-btn fuel-btn--quiet" type="button" data-act="scale-no">Not now</button>
+      </div>
+    </section>`;
+  }
+
+  async function answerScale(accept, btn) {
+    btn.disabled = true;
+    try {
+      const data = await MacroApi.call("scaleCheckAnswer", { accept: accept, date: state.viewDate });
+      if (data.targets) state.targets = data.targets;
+      if (data.restPlan !== undefined) state.restPlan = data.restPlan || null;
+      applyPlan(data);
+      state.scaleOffer = null;
+      render();
+      toast(accept ? "Targets updated. Fuel will check your trend again in two weeks." : "No change. Fuel will check again in two weeks.");
+    } catch (err) {
+      btn.disabled = false;
       toast(err.message);
     }
   }
@@ -3971,6 +4025,7 @@
                   <button class="fuel-btn" type="submit">Log</button>
                 </form>
                 <label class="fuel-check" data-food-row hidden><input type="checkbox" data-food-adjust checked /><span data-food-text></span></label>
+                <label class="fuel-check"><input type="checkbox" data-shoes-adjust /><span>Weighed in shoes: take off ${kgText(state.member && state.member.shoe_kg != null ? state.member.shoe_kg : 0.8)} kg</span></label>
                 <p class="fuel-disclaimer" data-food-note hidden></p>
                 <div class="fuel-seg fuel-seg--big" data-range>${ranges.map(([d, l]) => `<button type="button" data-days="${d}" class="${state.progressRange === d ? "is-on" : ""}">${l}</button>`).join("")}</div>
                 <div class="fuel-chart" data-weight-chart></div>
@@ -4025,7 +4080,8 @@
             btn.disabled = true;
             try {
               const adjust = !!(foodQuote && body.querySelector("[data-food-adjust]").checked);
-              const data = await MacroApi.call("logWeight", Object.assign({ kg: kg, date: MacroCore.sydneyDate() }, adjust ? { adjust: true } : {}));
+              const shoes = !!body.querySelector("[data-shoes-adjust]").checked;
+              const data = await MacroApi.call("logWeight", Object.assign({ kg: kg, date: MacroCore.sydneyDate() }, adjust ? { adjust: true } : {}, shoes ? { shoes: true } : {}));
               state.progress.weights = data.weights;
               state.weightTrend = data.weightTrend;
               render();
@@ -4592,7 +4648,14 @@
        ${
          scopeExempt()
            ? `<label class="fuel-toggle">Weekly balance <input type="checkbox" data-balance-on ${state.member && state.member.weekly_balance ? "checked" : ""} /></label>
-              <p class="tg-info">Today's calories move a little with the rest of your week: after a bigger day, the days left in the week come down slightly, and after a smaller day they go up. Never more than 10% on any one day. Protein stays the same.</p>`
+              <p class="tg-info">Today's calories move a little with the rest of your week: after a bigger day, the days left in the week come down slightly, and after a smaller day they go up. Never more than 10% on any one day. Protein stays the same.</p>
+              <label class="fuel-field"><span class="card__label">Goal pace</span>
+                <select class="fuel-input" data-pace>
+                  ${[["", "Not set"], ["-0.75", "Lose 0.75 kg a week"], ["-0.5", "Lose 0.5 kg a week"], ["-0.25", "Lose 0.25 kg a week"], ["0", "Hold steady"], ["0.25", "Gain 0.25 kg a week"], ["0.5", "Gain 0.5 kg a week"]]
+                    .map(([v, l]) => `<option value="${v}"${String(state.targets && state.targets.pace != null ? state.targets.pace : "") === v ? " selected" : ""}>${l}</option>`)
+                    .join("")}
+                </select></label>
+              <p class="tg-info">With a goal pace, Fuel checks your weight trend: if your 7-day average is more than 0.25 kg a week off it for two weeks running, it offers 100 kcal a day more or less. Nothing changes until you say yes.</p>`
            : ""
        }
        ${
@@ -4804,7 +4867,8 @@
           btn.disabled = true;
           btn.textContent = "Saving…";
           try {
-            const data = await MacroApi.call("saveTargets", { targets: check.targets, rest: rest, date: state.viewDate });
+            const paceSel = body.querySelector("[data-pace]");
+            const data = await MacroApi.call("saveTargets", Object.assign({ targets: check.targets, rest: rest, date: state.viewDate }, paceSel ? { pace: paceSel.value } : {}));
             state.targets = data.targets;
             state.restPlan = data.restPlan || null;
             applyPlan(data);
@@ -4897,7 +4961,7 @@
   function versionLine() {
     const v = state.versions || {};
     const core = v.core || "not pasted since 21 Dec";
-    const behind = (v.backend && v.backend < "2026-12-21b") || core !== MacroCore.CORE_VERSION;
+    const behind = (v.backend && v.backend < "2026-12-22a") || core !== MacroCore.CORE_VERSION;
     return `Fuel backend ${v.backend || "unknown"} · core ${core}${behind ? " · older than this app" : ""}`;
   }
 
@@ -4906,6 +4970,13 @@
       `<h2 class="fuel-sheet__title" id="fuelSheetTitle">Fuel settings</h2>
        <label class="fuel-toggle">Hide calories, focus on protein <input type="checkbox" data-hide ${hideKcal() ? "checked" : ""} /></label>
        <label class="fuel-toggle">Hide weight <input type="checkbox" data-hide-weight ${state.member && state.member.hide_weight ? "checked" : ""} /></label>
+       ${
+         state.member && state.member.hide_weight
+           ? ""
+           : `<label class="fuel-field"><span class="card__label">Your shoes weigh (kg)</span>
+                <input class="fuel-input" data-shoe-kg type="number" inputmode="decimal" step="0.1" min="0" max="2.5" value="${esc(kgText(state.member && state.member.shoe_kg != null ? state.member.shoe_kg : 0.8))}" /></label>
+              <p class="tg-info">Taken off weigh-ins done in shoes at the gym. A pair of gym trainers is usually about 0.8 kg.</p>`
+       }
        <button class="fuel-btn fuel-btn--ghost" type="button" data-s="targets">Your targets</button>
        <button class="fuel-btn fuel-btn--ghost" type="button" data-s="favs">Favourites &amp; saved meals</button>
        ${window.Reminders ? '<button class="fuel-btn fuel-btn--ghost" type="button" data-s="reminders">Reminders</button>' : ""}
@@ -4965,6 +5036,22 @@
             toast(err.message);
           }
         });
+        const shoeKg = body.querySelector("[data-shoe-kg]");
+        if (shoeKg)
+          shoeKg.addEventListener("change", async () => {
+            const kg = Math.round(Number(shoeKg.value) * 10) / 10;
+            if (!(kg >= 0 && kg <= 2.5)) {
+              toast("Enter what your shoes weigh, 0 to 2.5 kg");
+              return;
+            }
+            try {
+              const data = await MacroApi.call("setPrefs", { shoe_kg: kg });
+              state.member = data.member;
+              toast(`Shoes saved: ${kgText(kg)} kg`);
+            } catch (err) {
+              toast(err.message);
+            }
+          });
         body.querySelector('[data-s="targets"]').addEventListener("click", openTargets);
         const up = body.querySelector('[data-s="upgrade"]');
         if (up) up.addEventListener("click", openUpsell);

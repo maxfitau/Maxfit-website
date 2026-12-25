@@ -12,7 +12,7 @@
  */
 const MacroCore = (function () {
   // Shown at the bottom of Fuel settings (with the backend's version) so it's easy to see whether MacrosCore.gs was re-pasted.
-  const CORE_VERSION = "20261221a";
+  const CORE_VERSION = "20261222a";
 
   // Fuel stays within a personal trainer's scope of practice (2026-10-29,
   // Max, following AUSactive / Dietitians Australia's "Nutrition advice
@@ -487,6 +487,39 @@ const MacroCore = (function () {
       daysLeft: daysLeft,
       target: shiftTarget(own, delta),
     };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Scale check (2026-12-22, Max said yes): when the 7-day average weight moves more than 0.25 kg a week off their goal
+  // pace in BOTH of the last two weeks, Fuel offers a 100 kcal change a day. Nothing changes until they accept it.
+  // ---------------------------------------------------------------------------
+  const SCALE_TOLERANCE_KG = 0.25;
+  const SCALE_STEP_KCAL = 100;
+  const SCALE_MIN_READINGS = 2; // per 7-day window
+
+  /**
+   * points: [{ date, kg }] (one a day is fine, more are averaged); pace: goal kg a week (negative = losing, 0 = holding);
+   * today: "YYYY-MM-DD". Returns { direction: "up" | "down", kcal, weeks: [older, newer] kg a week, pace } or null.
+   * "down" = eat a little less (the scale is going up faster, or down slower, than the goal); "up" = a little more.
+   */
+  function scaleCheck(points, pace, today) {
+    const goal = Number(pace);
+    if (pace === "" || pace == null || !isFinite(goal) || !isYmd_(today)) return null;
+    const avgIn = (from, to) => {
+      const inside = (points || []).filter((p) => isYmd_(p.date) && p.date >= from && p.date <= to && num_(p.kg) > 0);
+      return inside.length >= SCALE_MIN_READINGS ? inside.reduce((t, p) => t + num_(p.kg), 0) / inside.length : null;
+    };
+    const w0 = avgIn(addDays(today, -6), today);
+    const w1 = avgIn(addDays(today, -13), addDays(today, -7));
+    const w2 = avgIn(addDays(today, -20), addDays(today, -14));
+    if (w0 == null || w1 == null || w2 == null) return null;
+    const older = Math.round((w1 - w2) * 100) / 100;
+    const newer = Math.round((w0 - w1) * 100) / 100;
+    const eps = 1e-9;
+    let direction = null;
+    if (older - goal > SCALE_TOLERANCE_KG + eps && newer - goal > SCALE_TOLERANCE_KG + eps) direction = "down";
+    else if (older - goal < -SCALE_TOLERANCE_KG - eps && newer - goal < -SCALE_TOLERANCE_KG - eps) direction = "up";
+    return direction ? { direction: direction, kcal: SCALE_STEP_KCAL, weeks: [older, newer], pace: goal } : null;
   }
 
   /** The information line every member gets: what's logged this week (Monday to `date`) against the week's own targets. */
@@ -1262,6 +1295,8 @@ const MacroCore = (function () {
     CARDIO_MAX_DAY_KCAL: CARDIO_MAX_DAY_KCAL,
     cardioKcal: cardioKcal,
     cardioDayKcal: cardioDayKcal,
+    scaleCheck: scaleCheck,
+    SCALE_STEP_KCAL: SCALE_STEP_KCAL,
     CORE_VERSION: CORE_VERSION,
     weekdayName: weekdayName,
     isGreenDay: isGreenDay,

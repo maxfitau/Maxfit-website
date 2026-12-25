@@ -346,6 +346,13 @@
   margin-top: 6px;
 }
 
+/* display:block / flex on these would otherwise beat the hidden attribute, and the B-week picker showed in "Same every week" (2026-12-20) */
+.builder__sub[hidden],
+.builder__days[hidden],
+.builder__thisweek[hidden] {
+  display: none;
+}
+
 .builder__day:active {
   border-color: var(--red);
 }
