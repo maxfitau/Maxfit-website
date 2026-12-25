@@ -8,7 +8,7 @@ Max French runs MaxFit, a personal-training business in Inner West Sydney with *
 - **Ask Max first** before touching the marketing site: `index.html`, `styles.css`, `script.js` (and the other root-level pages: `join.*`, `checkin.*`).
 - Don't touch `workout/` or `grocery/` unless Max asks.
 
-## Supabase, stage 1: training (built 2026-12-20, rebuilt 2026-12-22 on branch `supabase-stage1-v2` on top of `ab-week-choice-abs` + `fuel-days-cardio-balance`, Code.gs and Macros.gs `2026-12-22s`, not live until Max runs `supabase/README.md`; the older `supabase-stage1-training` branch is out of date, don't merge it)
+## Supabase, stage 1: training (built 2026-12-20, rebuilt 2026-12-22 on branch `supabase-stage1-v2` on top of `ab-week-choice-abs` + `fuel-days-cardio-balance`, re-merged with live `main` 2026-12-25, Code.gs `2026-12-22s`, Macros.gs `2026-12-25s`, not live until Max runs `supabase/README.md`; the older `supabase-stage1-training` branch is out of date, don't merge it)
 
 Max asked to move MaxFit off Google Sheets onto Supabase, inside his **BinBright** Supabase project (free plan, two projects: firsthome and BinBright), because firsthome on Supabase feels much faster. Planned in three stages: **1 training** (done here), **2 clients and bookings** (Sessions Remaining, attendance, leads, bookings, Stripe, Calendar, email), **3 Fuel** (Macros.gs and the AI). Everything not yet moved still runs on Google unchanged.
 
