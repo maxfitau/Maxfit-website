@@ -36,7 +36,7 @@ const GYM_ALWAYS_ = ["Home", "Park / outdoors"]; // always offered by the app; n
 // Changes whenever this file does, and is shown when you open the deployed
 // URL in a browser (see doGet) — the quick way to tell whether a redeploy
 // actually took, instead of guessing from behaviour.
-const BACKEND_VERSION = "2026-12-21a";
+const BACKEND_VERSION = "2026-12-25a";
 
 function getSheetByGid_(gid) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -1072,6 +1072,13 @@ function handleCheckIn_(payload) {
     }
   }
 
+  // Down to their last session (2026-12-25): a phone notification to the client, held until Max turns client notices on.
+  if (newSessions === 1 && !freeSession && !isUnlimited) {
+    const lowSlug = slugify_(row[col.name]);
+    pushQueue_([{ key: "low:" + lowSlug + ":" + today, to: lowSlug, kind: "low", title: "1 session left",
+      body: "You have one session left with Max. You can buy more on your booking page whenever you're ready.", url: bookingPageUrl_(lowSlug) }]);
+  }
+
   return jsonResponse_({
     status: "success",
     sessionsRemaining: newSessions,
@@ -1445,6 +1452,7 @@ function handleSelfSignup_(payload) {
   } catch (err) {
     Logger.log("Self-signup notify failed: " + err);
   }
+  pushToMax_("signup", "signup:" + slug, "New sign-up: " + name, "Made their own MaxFit account. Nothing for you to do.", PUSH_COACH_URL_ + "clients.html");
 
   return jsonResponse_({ status: "success", cardUrl: cardUrl });
 }
@@ -1728,6 +1736,11 @@ function describeLeadSource_(info) {
  */
 function notifyNewLead_(lead) {
   const NOTIFY_EMAIL = "max.french28@gmail.com";
+  // Phone notification too (2026-12-25). No phone number or email on a lock screen: those stay in the email.
+  const leadFrom = lead.source && lead.source.label ? lead.source.label : "";
+  pushToMax_("signup", "lead:" + slugify_(lead.name) + ":" + bookingNow_().dateKey, "New lead: " + lead.name,
+    [lead.interest ? "Interested in " + lead.interest : "Wants to train with you", leadFrom ? "came from " + leadFrom : ""].filter(Boolean).join(", ") + ". Details are in your email.",
+    PUSH_COACH_URL_ + "clients.html");
   try {
     const source = lead.source || { label: "", text: "" };
     const lines = [
@@ -5137,6 +5150,9 @@ function bookingAnnouncePayment_(ss, session, purchase, result) {
       "Nothing else was changed: Paid sessions and referral rewards happen at check-in, as usual."
     );
     bookingNotify_(settings, tag + "Paid: " + result.name + " — " + purchase.item + " (" + bookingMoneyText_(session) + ")", lines);
+    pushToMax_("payment", "paid:" + session.id, tag + "Paid: " + result.name,
+      bookingMoneyText_(session) + " for " + purchase.item + ". They now have " + result.after + (purchase.kind === "duo" ? " duo" : "") + " session" + (result.after === 1 ? "" : "s") + ".",
+      PUSH_COACH_URL_ + "coach-home.html");
 
     if (!settings.emailClients) return;
     let to = bookingClientEmail_(ss, purchase.slug);
@@ -5529,6 +5545,7 @@ function bookSessionCore_(ctx, payload) {
     }
 
     const when = bookingLabel_(date, candidate.startMin);
+    pushBookingMade_(ctx, { id: id, date: date, startMin: startMin, endMin: candidate.endMin, duo: type === "duo", partner: partner, location: location ? location.name : "" });
     bookingNotify_(ctx.settings, "New booking: " + ctx.member.name + " — " + when, [
       ctx.member.name + (type === "duo" ? " booked a duo session with " + partner + "." : " booked a 1-on-1 session."),
       "",
@@ -5590,6 +5607,7 @@ function handleCancelBooking_(payload) {
     const emailedTo = bookingCancelNoteClient_(ctx, target);
 
     const when = bookingLabel_(target.date, target.startMin);
+    pushBookingCancelled_(ctx.member, target);
     bookingNotify_(ctx.settings, "Cancelled: " + ctx.member.name + " — " + when, [
       ctx.member.name + " cancelled their " + (target.type === "duo" ? "duo" : "1-on-1") + " session.",
       "",
@@ -6370,4 +6388,200 @@ function seedMixItUp() {
   if (out.length) sheet.getRange(sheet.getLastRow() + 1, 1, out.length, header.length).setValues(out);
   seedExerciseMuscleData();
   Logger.log("Mix It Up: added " + added + " workout(s); " + (mixItUpWorkouts_().length - added) + " already there.");
+}
+
+
+// ---------------------------------------------------------------------------
+// Phone notifications (2026-12-25, Max: "MaxFit gives no notifications ... make MaxFit also give notifications").
+//
+// The phones and the push key live in the Fuel (Macros) project, which already sends Fuel reminders. So this
+// script never sends a push itself: it adds a row to the "Push Outbox" tab of the private Macros sheet (the one
+// MACRO_SHEET_ID points at, already used for Fuel links), and the Fuel script's 5-minute reminder trigger sends it.
+// Only ever appends rows; never fails what it's attached to (no Macros sheet = nothing is queued).
+//
+// To Max (slug maxfrench): new bookings and cancellations by clients, new sign-ups and leads, payments, and the
+// morning list of today's sessions. To clients: "You're booked", the evening-before reminder, and "1 session left";
+// those are held by the Fuel script until Max turns client notifications on there, and each client chooses theirs.
+//
+// The morning list and the evening-before reminders come from queueDailyNotices(), on a daily trigger:
+// run installNotificationTrigger() once from the editor.
+// ---------------------------------------------------------------------------
+
+const PUSH_OUTBOX_TAB_ = "Push Outbox";
+const PUSH_OUTBOX_HEADER_ = ["id", "key", "to", "kind", "title", "body", "url", "send_at", "expires_at", "created_at", "sent_at", "result"];
+const PUSH_COACH_SLUG_ = "maxfrench";
+const PUSH_COACH_URL_ = "https://maxfit.now/card/";
+const PUSH_MORNING_AT_ = "05:00"; // when the morning list arrives
+const PUSH_EVENING_BEFORE_AT_ = "18:00"; // when a client hears about tomorrow's session
+
+/** Adds notices to the Fuel script's outbox. items: [{ key, to, kind, title, body, url, send_at?, expires_at? }]. Returns how many were queued; never throws. */
+function pushQueue_(items) {
+  try {
+    if (!items || !items.length) return 0;
+    if (bookingSheetOverride_) return 0; // bookingSelfTest's pretend bookings never reach a real phone
+    const book = macroBook_();
+    if (!book) return 0;
+    let sheet = book.getSheetByName(PUSH_OUTBOX_TAB_);
+    if (!sheet) {
+      sheet = book.insertSheet(PUSH_OUTBOX_TAB_);
+      sheet.getRange(1, 1, 1, PUSH_OUTBOX_HEADER_.length).setValues([PUSH_OUTBOX_HEADER_]);
+    }
+    const header = sheet.getRange(1, 1, 1, Math.max(1, sheet.getLastColumn())).getValues()[0].map(function (h) { return String(h).trim(); });
+    const stamp = bookingNow_().stamp;
+    const rows = items.map(function (it) {
+      const full = {
+        id: "N" + Utilities.getUuid().replace(/-/g, "").slice(0, 10).toUpperCase(),
+        key: String(it.key || ""),
+        to: String(it.to || "").toLowerCase(),
+        kind: String(it.kind || ""),
+        title: String(it.title || "").slice(0, 80),
+        body: String(it.body || "").slice(0, 200),
+        url: String(it.url || ""),
+        send_at: String(it.send_at || stamp),
+        expires_at: String(it.expires_at || ""),
+        created_at: stamp,
+        sent_at: "",
+        result: "",
+      };
+      return header.map(function (h) { return full[h] === undefined ? "" : full[h]; });
+    });
+    const target = sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, header.length);
+    target.setNumberFormat("@");
+    target.setValues(rows);
+    return rows.length;
+  } catch (err) {
+    Logger.log("Couldn't queue a phone notification: " + err);
+    return 0;
+  }
+}
+
+function pushToMax_(kind, key, title, body, url) {
+  return pushQueue_([{ key: key, to: PUSH_COACH_SLUG_, kind: kind, title: title, body: body, url: url || PUSH_COACH_URL_ + "coach-home.html" }]);
+}
+
+function pushDateKeyPlus_(dateKey, days) {
+  return Utilities.formatDate(new Date(bookingKeyToUtc_(dateKey) + days * 86400000 + 12 * 3600000), "UTC", "yyyy-MM-dd");
+}
+
+/** The evening-before reminder for one booking, or null when that evening has already passed. */
+function pushSessionReminder_(b, nowStamp) {
+  const sendAt = pushDateKeyPlus_(b.date, -1) + " " + PUSH_EVENING_BEFORE_AT_;
+  if (sendAt <= nowStamp) return null;
+  return {
+    key: "session:" + b.id,
+    to: b.slug,
+    kind: "session",
+    title: "Training tomorrow",
+    body: bookingClock12_(b.startMin) + " with Max" + (b.location ? " at " + b.location : "") + (b.type === "duo" && b.partner ? ", with " + b.partner : "") + ".",
+    url: bookingPageUrl_(b.slug),
+    send_at: sendAt,
+    expires_at: b.date + " " + bookingFormatMinutes_(b.startMin),
+  };
+}
+
+/** After a booking is saved: Max hears when a client picked a day and time themselves; the client gets "You're booked". */
+function pushBookingMade_(ctx, b) {
+  try {
+    const now = bookingNow_();
+    const when = bookingLabel_(b.date, b.startMin);
+    const slug = String(ctx.member.slug).toLowerCase();
+    const items = [{
+      key: "booked:" + b.id,
+      to: slug,
+      kind: "booked",
+      title: "You're booked",
+      body: when + " with Max" + (b.location ? " at " + b.location : "") + ".",
+      url: bookingPageUrl_(slug),
+    }];
+    if (!ctx.isStaff) {
+      items.push({
+        key: "booking:" + b.id,
+        to: PUSH_COACH_SLUG_,
+        kind: "booking",
+        title: "New booking: " + ctx.member.name,
+        body: when + (b.duo ? ", duo with " + b.partner : ", 1-on-1") + (b.location ? " at " + b.location : "") + ".",
+        url: PUSH_COACH_URL_ + "coach-home.html",
+      });
+    }
+    // Tomorrow's sessions are normally queued by the early-morning run; one booked after it still gets its reminder.
+    const reminder = pushSessionReminder_({ id: b.id, slug: slug, date: b.date, startMin: b.startMin, location: b.location, type: b.duo ? "duo" : "one-on-one", partner: b.partner }, now.stamp);
+    if (reminder && b.date === pushDateKeyPlus_(now.dateKey, 1)) items.push(reminder);
+    pushQueue_(items);
+  } catch (err) {
+    Logger.log("Booking notification failed: " + err);
+  }
+}
+
+/** After a client cancels: Max hears, and any reminder already queued for that session is called off. */
+function pushBookingCancelled_(member, target) {
+  try {
+    pushQueue_([
+      {
+        key: "cancel:" + target.id,
+        to: PUSH_COACH_SLUG_,
+        kind: "booking",
+        title: "Cancelled: " + member.name,
+        body: "Was " + bookingLabel_(target.date, target.startMin) + ". That time is open again.",
+        url: PUSH_COACH_URL_ + "coach-home.html",
+      },
+      { key: "session:" + target.id, to: String(member.slug).toLowerCase(), kind: "void" },
+      { key: "booked:" + target.id, to: String(member.slug).toLowerCase(), kind: "void" },
+    ]);
+  } catch (err) {
+    Logger.log("Cancel notification failed: " + err);
+  }
+}
+
+/** The day's list for Max (for a date) as one notice, or null when nothing is booked. */
+function pushMorningList_(rows, dateKey) {
+  const today = rows
+    .filter(function (b) { return b.active && b.date === dateKey; })
+    .sort(function (a, b) { return a.startMin - b.startMin; });
+  if (!today.length) return null;
+  const parts = today.map(function (b) {
+    return bookingClock12_(b.startMin) + " " + (b.client || b.slug) + (b.type === "duo" && b.partner ? " + " + b.partner : "") + (b.location ? " (" + b.location + ")" : "");
+  });
+  return {
+    key: "morning:" + dateKey,
+    to: PUSH_COACH_SLUG_,
+    kind: "morning",
+    title: "Today: " + today.length + " session" + (today.length === 1 ? "" : "s"),
+    body: parts.join(", "),
+    url: PUSH_COACH_URL_ + "coach-home.html",
+    send_at: dateKey + " " + PUSH_MORNING_AT_,
+    expires_at: dateKey + " 12:00",
+  };
+}
+
+/** Runs early each morning (installNotificationTrigger): queues Max's list for today and clients' reminders for tomorrow. Safe to run by hand: nothing goes twice. */
+function queueDailyNotices() {
+  const ss = bookingBook_();
+  if (!ss || !ss.getSheetByName(BOOKING_TABS.bookings)) return "No booking sheet, so nothing to queue.";
+  const now = bookingNow_();
+  const rows = bookingRows_(ss);
+  const items = [];
+  const morning = pushMorningList_(rows, now.dateKey);
+  if (morning) items.push(morning);
+  const tomorrow = pushDateKeyPlus_(now.dateKey, 1);
+  rows.filter(function (b) { return b.active && b.date === tomorrow && b.slug; }).forEach(function (b) {
+    const r = pushSessionReminder_(b, now.stamp);
+    if (r) items.push(r);
+  });
+  const queued = pushQueue_(items);
+  return "Queued " + queued + " notification" + (queued === 1 ? "" : "s") + (macroBook_() ? "." : " (MACRO_SHEET_ID isn't set, so none could be).");
+}
+
+/** Run ONCE from the editor: queues the morning list and tomorrow's reminders every day between 4 and 5am. */
+function installNotificationTrigger() {
+  ScriptApp.getProjectTriggers()
+    .filter(function (t) { return t.getHandlerFunction() === "queueDailyNotices"; })
+    .forEach(function (t) { ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger("queueDailyNotices").timeBased().everyDays(1).atHour(4).inTimezone(TIMEZONE).create();
+  return "The morning list and session reminders will be queued every day at about 4am.";
+}
+
+/** Run from the editor to check the wiring: sends Max one test notification through the Fuel script (within 5 minutes). */
+function testPhoneNotification() {
+  const n = pushToMax_("booking", "test:" + bookingNow_().stamp, "Test from the CRM", "If this reached your phone, booking notifications will too.", PUSH_COACH_URL_ + "coach-home.html");
+  return n ? "Queued. It should reach your phone within 5 minutes (not between 9pm and 5am)." : "Couldn't queue it: MACRO_SHEET_ID isn't set in this project's Script Properties, or the Macros sheet can't be opened.";
 }
