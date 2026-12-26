@@ -24,13 +24,13 @@ const Reminders = (function () {
     dinner: "Dinner",
     snack: "Snacks",
     weighin: "Weigh-in",
-    train: "Training",
+    train: "My own workouts",
     water: "Water",
     wrap: "Day wrap-up",
   };
   const GROUPS = [
     { title: "Meals", note: "A nudge to log it. Skipped if you already have.", kinds: ["breakfast", "lunch", "dinner", "snack"] },
-    { title: "Body and training", note: "", kinds: ["weighin", "train"] },
+    { title: "Body and training", note: "My own workouts: a heads-up in the morning and \"ready to start?\" at your time, on days your program has a workout.", kinds: ["weighin", "train"] },
     { title: "Habits", note: "", kinds: ["water", "wrap"] },
   ];
   // Notices from the CRM (2026-12-25): no time or days, just on or off. Which ones a person sees comes from the server
@@ -41,7 +41,8 @@ const Reminders = (function () {
     payment: "Payments",
     morning: "Today's sessions, at 5am",
     booked: "When a session is booked for you",
-    session: "The evening before a session",
+    session: "The morning of a session with Max",
+    start: "When a session with Max starts",
     low: "When you're down to your last session",
   };
   const DAYS = [["mon", "Mon"], ["tue", "Tue"], ["wed", "Wed"], ["thu", "Thu"], ["fri", "Fri"], ["sat", "Sat"], ["sun", "Sun"]];
@@ -65,7 +66,7 @@ const Reminders = (function () {
     const title = coach ? "Your clients" : "From Max";
     const note = coach
       ? "Sent as they happen. Between 9pm and 5am they wait until morning."
-      : "About your sessions with Max. Nothing about food or weight.";
+      : "About your sessions with Max. Nothing about food or weight. Switch off any you don't want.";
     return `<section class="rm-group" aria-label="${esc(title)}"><h3 class="rm-group__title">${esc(title)}</h3><p class="rm-hint">${esc(note)}</p>${rows}</section>`;
   }
 
@@ -270,7 +271,7 @@ const Reminders = (function () {
       body.innerHTML = `<h2 class="fuel-sheet__title" id="fuelSheetTitle">Reminders</h2>
         <p class="rm-lead">You choose what you hear about, when, and how often. Turn notifications on for this phone, then switch on the reminders you want. Change it any time.</p>
         ${statusHtml(s)}
-        <label class="fuel-toggle rm-master">Reminders ${paused ? "(paused)" : ""} <input type="checkbox" data-rm-master ${p.on ? "checked" : ""} /></label>
+        <label class="fuel-toggle rm-master">All notifications ${paused ? "(paused)" : ""} <input type="checkbox" data-rm-master ${p.on ? "checked" : ""} /></label>
         <label class="rm-field rm-pause"><span>Pause for a while</span>
           <select class="fuel-input" data-rm-pause aria-label="Pause all reminders">
             <option value="">Not paused</option>

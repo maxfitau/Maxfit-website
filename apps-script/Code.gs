@@ -36,7 +36,7 @@ const GYM_ALWAYS_ = ["Home", "Park / outdoors"]; // always offered by the app; n
 // Changes whenever this file does, and is shown when you open the deployed
 // URL in a browser (see doGet) — the quick way to tell whether a redeploy
 // actually took, instead of guessing from behaviour.
-const BACKEND_VERSION = "2026-12-25a";
+const BACKEND_VERSION = "2026-12-27a";
 
 function getSheetByGid_(gid) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -6400,10 +6400,11 @@ function seedMixItUp() {
 // Only ever appends rows; never fails what it's attached to (no Macros sheet = nothing is queued).
 //
 // To Max (slug maxfrench): new bookings and cancellations by clients, new sign-ups and leads, payments, and the
-// morning list of today's sessions. To clients: "You're booked", the evening-before reminder, and "1 session left";
-// those are held by the Fuel script until Max turns client notifications on there, and each client chooses theirs.
+// morning list of today's sessions. To clients: "You're booked", on the day of a session a morning heads-up and a
+// "ready to start?" at its start time (2026-12-27, Max), and "1 session left". Client ones only go once Max has turned
+// client notifications on in the Fuel script; each client can switch any off.
 //
-// The morning list and the evening-before reminders come from queueDailyNotices(), on a daily trigger:
+// The morning list and the day's session reminders come from queueDailyNotices(), on a daily trigger:
 // run installNotificationTrigger() once from the editor.
 // ---------------------------------------------------------------------------
 
@@ -6412,7 +6413,9 @@ const PUSH_OUTBOX_HEADER_ = ["id", "key", "to", "kind", "title", "body", "url", 
 const PUSH_COACH_SLUG_ = "maxfrench";
 const PUSH_COACH_URL_ = "https://maxfit.now/card/";
 const PUSH_MORNING_AT_ = "05:00"; // when the morning list arrives
-const PUSH_EVENING_BEFORE_AT_ = "18:00"; // when a client hears about tomorrow's session
+const PUSH_DAY_AT_MIN_ = 7 * 60; // a client's "session later today" heads-up: 7am...
+const PUSH_DAY_EARLIEST_MIN_ = 5 * 60; // ...or an hour before an early session, never before 5am
+const PUSH_WORKOUT_URL_ = "https://maxfit.now/workout/";
 
 /** Adds notices to the Fuel script's outbox. items: [{ key, to, kind, title, body, url, send_at?, expires_at? }]. Returns how many were queued; never throws. */
 function pushQueue_(items) {
@@ -6463,20 +6466,47 @@ function pushDateKeyPlus_(dateKey, days) {
   return Utilities.formatDate(new Date(bookingKeyToUtc_(dateKey) + days * 86400000 + 12 * 3600000), "UTC", "yyyy-MM-dd");
 }
 
-/** The evening-before reminder for one booking, or null when that evening has already passed. */
-function pushSessionReminder_(b, nowStamp) {
-  const sendAt = pushDateKeyPlus_(b.date, -1) + " " + PUSH_EVENING_BEFORE_AT_;
-  if (sendAt <= nowStamp) return null;
-  return {
-    key: "session:" + b.id,
+/** When the "session later today" heads-up goes: 7am, or an hour before a session that starts before 8am (not before 5am). */
+function pushDayMinutes_(startMin) {
+  return startMin >= PUSH_DAY_AT_MIN_ + 60 ? PUSH_DAY_AT_MIN_ : Math.max(PUSH_DAY_EARLIEST_MIN_, startMin - 60);
+}
+
+/**
+ * The two reminders a client gets on the day of a booked session (Max, 2026-12-27): a heads-up in the morning ("Hey! You
+ * have a session with Max later at 6:00 PM") and one at the start time ("Ready to start your workout? Tap me and log it!").
+ * Returns [] once the session has started; the heads-up is left out when it's within 30 minutes of the start.
+ */
+function pushSessionReminders_(b, nowStamp) {
+  const start = b.date + " " + bookingFormatMinutes_(b.startMin);
+  if (start <= nowStamp) return [];
+  const out = [];
+  const dayAt = b.date + " " + bookingFormatMinutes_(pushDayMinutes_(b.startMin));
+  const nowMin = nowStamp.slice(0, 10) === b.date ? bookingParseTime_(nowStamp.slice(11, 16)) : -1;
+  const headsUpAt = dayAt > nowStamp ? dayAt : nowMin >= 0 && b.startMin - nowMin > 30 ? nowStamp : "";
+  const withWho = "with Max" + (b.type === "duo" && b.partner ? " and " + b.partner : "");
+  if (headsUpAt) {
+    out.push({
+      key: "session:" + b.id,
+      to: b.slug,
+      kind: "session",
+      title: "Session today",
+      body: "Hey! You have a session " + withWho + " later at " + bookingClock12_(b.startMin) + (b.location ? " at " + b.location : "") + ".",
+      url: bookingPageUrl_(b.slug),
+      send_at: headsUpAt,
+      expires_at: start,
+    });
+  }
+  out.push({
+    key: "start:" + b.id,
     to: b.slug,
-    kind: "session",
-    title: "Training tomorrow",
-    body: bookingClock12_(b.startMin) + " with Max" + (b.location ? " at " + b.location : "") + (b.type === "duo" && b.partner ? ", with " + b.partner : "") + ".",
-    url: bookingPageUrl_(b.slug),
-    send_at: sendAt,
-    expires_at: b.date + " " + bookingFormatMinutes_(b.startMin),
-  };
+    kind: "start",
+    title: "Session time",
+    body: "Ready to start your workout? Tap me and log it!",
+    url: PUSH_WORKOUT_URL_ + "?id=" + encodeURIComponent(b.slug),
+    send_at: start,
+    expires_at: b.date + " " + bookingFormatMinutes_(Math.min(b.startMin + 45, 23 * 60 + 59)),
+  });
+  return out;
 }
 
 /** After a booking is saved: Max hears when a client picked a day and time themselves; the client gets "You're booked". */
@@ -6503,9 +6533,10 @@ function pushBookingMade_(ctx, b) {
         url: PUSH_COACH_URL_ + "coach-home.html",
       });
     }
-    // Tomorrow's sessions are normally queued by the early-morning run; one booked after it still gets its reminder.
-    const reminder = pushSessionReminder_({ id: b.id, slug: slug, date: b.date, startMin: b.startMin, location: b.location, type: b.duo ? "duo" : "one-on-one", partner: b.partner }, now.stamp);
-    if (reminder && b.date === pushDateKeyPlus_(now.dateKey, 1)) items.push(reminder);
+    // Today's sessions are queued by the early-morning run; one booked for today after it gets its reminders here.
+    if (b.date === now.dateKey) {
+      pushSessionReminders_({ id: b.id, slug: slug, date: b.date, startMin: b.startMin, location: b.location, type: b.duo ? "duo" : "one-on-one", partner: b.partner }, now.stamp).forEach(function (r) { items.push(r); });
+    }
     pushQueue_(items);
   } catch (err) {
     Logger.log("Booking notification failed: " + err);
@@ -6525,6 +6556,7 @@ function pushBookingCancelled_(member, target) {
         url: PUSH_COACH_URL_ + "coach-home.html",
       },
       { key: "session:" + target.id, to: String(member.slug).toLowerCase(), kind: "void" },
+      { key: "start:" + target.id, to: String(member.slug).toLowerCase(), kind: "void" },
       { key: "booked:" + target.id, to: String(member.slug).toLowerCase(), kind: "void" },
     ]);
   } catch (err) {
@@ -6553,7 +6585,7 @@ function pushMorningList_(rows, dateKey) {
   };
 }
 
-/** Runs early each morning (installNotificationTrigger): queues Max's list for today and clients' reminders for tomorrow. Safe to run by hand: nothing goes twice. */
+/** Runs early each morning (installNotificationTrigger): queues Max's list for today and clients' reminders for today's sessions. Safe to run by hand: nothing goes twice. */
 function queueDailyNotices() {
   const ss = bookingBook_();
   if (!ss || !ss.getSheetByName(BOOKING_TABS.bookings)) return "No booking sheet, so nothing to queue.";
@@ -6562,16 +6594,14 @@ function queueDailyNotices() {
   const items = [];
   const morning = pushMorningList_(rows, now.dateKey);
   if (morning) items.push(morning);
-  const tomorrow = pushDateKeyPlus_(now.dateKey, 1);
-  rows.filter(function (b) { return b.active && b.date === tomorrow && b.slug; }).forEach(function (b) {
-    const r = pushSessionReminder_(b, now.stamp);
-    if (r) items.push(r);
+  rows.filter(function (b) { return b.active && b.date === now.dateKey && b.slug; }).forEach(function (b) {
+    pushSessionReminders_(b, now.stamp).forEach(function (r) { items.push(r); });
   });
   const queued = pushQueue_(items);
   return "Queued " + queued + " notification" + (queued === 1 ? "" : "s") + (macroBook_() ? "." : " (MACRO_SHEET_ID isn't set, so none could be).");
 }
 
-/** Run ONCE from the editor: queues the morning list and tomorrow's reminders every day between 4 and 5am. */
+/** Run ONCE from the editor: queues the morning list and the day's session reminders every day between 4 and 5am. */
 function installNotificationTrigger() {
   ScriptApp.getProjectTriggers()
     .filter(function (t) { return t.getHandlerFunction() === "queueDailyNotices"; })

@@ -56,6 +56,7 @@
       refer: `/card/refer.html${qs}`,
       membership: `/card/${qs}#membership`,
       tour: `/card/${qs}#tour`,
+      notifications: `/card/${qs}#notifications`, // opens Fuel's Reminders sheet: switch any notification off there
     };
   }
 
@@ -263,7 +264,10 @@
       ]));
       panel.appendChild(appearance());
       const mine = ownId_() || COACH_ID;
-      panel.appendChild(group("Switch", [row("My training", `/card/?id=${encodeURIComponent(mine)}`, "dumbbell")]));
+      panel.appendChild(group("Switch", [
+        row("My training", `/card/?id=${encodeURIComponent(mine)}`, "dumbbell"),
+        row("Notifications", `/card/?id=${encodeURIComponent(mine)}#notifications`, "bell"),
+      ]));
     } else {
       if (ownId_() === COACH_ID || l.id === COACH_ID) {
         panel.appendChild(group("Coaching", [row("Coach mode", "/card/coach-home.html", "layout-dashboard")]));
@@ -272,6 +276,7 @@
         row("Book a session", l.book, "calendar-check"),
         row("Exercise library", l.library, "book-open"),
         row("Session history", l.history, "history"),
+        row("Notifications", l.notifications, "bell"),
       ]));
       panel.appendChild(group("Membership", [
         row("My sessions and loyalty card", l.membership, "star"),

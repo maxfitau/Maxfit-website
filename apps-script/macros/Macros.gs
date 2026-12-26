@@ -84,7 +84,7 @@
  * or change rows carrying their own id.
  */
 
-const MACROS_VERSION = "2026-12-25a";
+const MACROS_VERSION = "2026-12-27a";
 const TIMEZONE = "Australia/Sydney";
 const MAIN_SESSIONS_GID = 1169726169; // "Sessions Remaining" in the CRM sheet
 const CARD_URL = "https://maxfit.now/card/";
@@ -5917,13 +5917,16 @@ function cleanReminderPrefs_(raw) {
     rules[kind] = rule;
   });
   const pause = /^\d{4}-\d{2}-\d{2}$/.test(String(raw.pause_until || "")) ? String(raw.pause_until) : "";
-  // Notices from Max's CRM: Max's own start on (he asked for them), a client's start off (they decide, as with every reminder).
+  // Notices from Max's CRM start ON for everyone, with an easy way off (Max, 2026-12-27: "turn on notifications ... with an
+  // easy way to turn off"). notices_v 2: before it no client could see their switches, so a stored "false" from then is
+  // only the old default, not their choice, and is ignored.
   const notices = {};
   const rawNotices = raw.notices && typeof raw.notices === "object" ? raw.notices : {};
+  const chosen = Number(raw.notices_v) >= 2;
   Object.keys(NOTICE_KINDS_).forEach((kind) => {
-    notices[kind] = NOTICE_KINDS_[kind].who === "coach" ? rawNotices[kind] !== false : rawNotices[kind] === true;
+    notices[kind] = NOTICE_KINDS_[kind].who === "coach" || chosen ? rawNotices[kind] !== false : true;
   });
-  return { on: raw.on !== false, pause_until: pause, rules: rules, notices: notices };
+  return { on: raw.on !== false, pause_until: pause, rules: rules, notices: notices, notices_v: 2 };
 }
 
 function reminderRowFor_(slug) {
@@ -5960,6 +5963,23 @@ function ruleSlots_(kind, rule) {
   return out;
 }
 
+/**
+ * Every firing of a rule today: [{ kind, slot, key }]. Training (their own workouts, "not with me") fires twice
+ * (Max, 2026-12-27): a heads-up in the morning ("trainday": 7am, or an hour before a workout before 8am, never before 5am)
+ * and "ready to start?" at the time they train ("train").
+ */
+function ruleFirings_(kind, rule) {
+  if (kind === "train") {
+    const at = toMinutes_(rule.time);
+    const morning = at >= 8 * 60 ? 7 * 60 : Math.max(5 * 60, at - 60);
+    const out = [];
+    if (morning < at) out.push({ kind: "trainday", slot: morning, key: "trainday@" + morning });
+    out.push({ kind: "train", slot: at, key: "train@" + at });
+    return out;
+  }
+  return ruleSlots_(kind, rule).map((slot) => ({ kind: kind, slot: slot, key: kind + "@" + slot }));
+}
+
 /** What is due right now: [{ kind, slot, key }], for a day with this weekday code, skipping keys already sent. */
 function dueReminders_(prefs, weekday, nowMin, sentKeys) {
   const due = [];
@@ -5967,9 +5987,8 @@ function dueReminders_(prefs, weekday, nowMin, sentKeys) {
   REMINDER_KINDS_.forEach((kind) => {
     const rule = prefs.rules[kind];
     if (!rule.on || rule.days.indexOf(weekday) < 0) return;
-    ruleSlots_(kind, rule).forEach((slot) => {
-      const key = kind + "@" + slot;
-      if (nowMin - slot >= 0 && nowMin - slot < REMINDER_WINDOW_MIN_ && sentKeys.indexOf(key) < 0) due.push({ kind: kind, slot: slot, key: key });
+    ruleFirings_(kind, rule).forEach((f) => {
+      if (nowMin - f.slot >= 0 && nowMin - f.slot < REMINDER_WINDOW_MIN_ && sentKeys.indexOf(f.key) < 0) due.push(f);
     });
   });
   return due;
@@ -5981,8 +6000,8 @@ function pastKeys_(prefs, weekday, nowMin) {
   REMINDER_KINDS_.forEach((kind) => {
     const rule = prefs.rules[kind];
     if (!rule.on || rule.days.indexOf(weekday) < 0) return;
-    ruleSlots_(kind, rule).forEach((slot) => {
-      if (slot <= nowMin) keys.push(kind + "@" + slot);
+    ruleFirings_(kind, rule).forEach((f) => {
+      if (f.slot <= nowMin) keys.push(f.key);
     });
   });
   return keys;
@@ -6028,11 +6047,11 @@ function reminderSkips_(slug, member, prefs, due, date) {
     return logged;
   };
   due.forEach((d) => {
-    const rule = prefs.rules[d.kind];
+    const rule = prefs.rules[d.kind === "trainday" ? "train" : d.kind];
     if (d.kind === "weighin") {
       if (member && member.hide_weight === "Y") skip[d.key] = true;
       else if (rule.skip && readRows_("weights").some((w) => String(w.slug) === slug && String(w.date) === date && Number(w.kg) > 0)) skip[d.key] = true;
-    } else if (d.kind === "train") {
+    } else if (d.kind === "train" || d.kind === "trainday") {
       if (rule.skip && trainingRowsFor_(slug).some((t) => t.date === date)) skip[d.key] = true;
     } else if (d.kind === "wrap") {
       const m = mealsLogged();
@@ -6066,8 +6085,11 @@ function sendDueReminders_() {
     const skip = reminderSkips_(slug, members.find((m) => String(m.slug) === slug), prefs, due, today);
     // Marked as sent before sending, so a slow run can never send the same thing twice.
     withLock_(() => updateRow_("reminders", row._row, { sent: JSON.stringify({ date: today, keys: keys.concat(due.map((d) => d.key)) }) }));
-    const kinds = due.filter((d) => !skip[d.key]).map((d) => d.kind);
+    const kept = due.filter((d) => !skip[d.key]);
     touched++;
+    // Their own workouts go on their own (they name the workout and open the logger); the rest share one notice.
+    trainNotices_(slug, kept.filter((d) => d.kind === "train" || d.kind === "trainday"), prefs, today).forEach((n) => (sent += pushToMember_(slug, n).sent));
+    const kinds = kept.filter((d) => d.kind !== "train" && d.kind !== "trainday").map((d) => d.kind);
     if (!kinds.length) return;
     sent += pushToMember_(slug, noticeFor_(kinds)).sent;
   });
@@ -6244,7 +6266,8 @@ const NOTICE_KINDS_ = {
   payment: { who: "coach", quiet: true }, // a client paid for sessions
   morning: { who: "coach", quiet: false }, // today's sessions (sent at 5am)
   booked: { who: "client", quiet: false }, // "You're booked" when a session is booked for them
-  session: { who: "client", quiet: false }, // the evening before a session
+  session: { who: "client", quiet: false }, // the morning of a session: "you have a session with Max later at ..."
+  start: { who: "client", quiet: false }, // at the start: "Ready to start your workout? Tap me and log it!"
   low: { who: "client", quiet: true }, // down to their last session
 };
 const NOTICE_QUIET_FROM_ = 21 * 60; // 9pm
@@ -6384,4 +6407,49 @@ function pruneOutbox_(rows) {
   const cutoff = Utilities.formatDate(new Date(Date.now() - NOTICE_KEEP_DAYS_ * 86400000), TIMEZONE, "yyyy-MM-dd");
   const old = rows.filter((r) => String(r.created_at || "").slice(0, 10) < cutoff && (r.sent_at || String(r.kind) === "void")).map((r) => r._row);
   if (old.length) withLock_(() => old.slice().sort((a, b) => b - a).forEach((n) => tab_("pushOutbox").deleteRow(n)));
+}
+
+// ---------------------------------------------------------------------------
+// Their own workouts, "not with me" (Max, 2026-12-27). The Training reminder (Fuel -> Settings -> Reminders, their own
+// time) now fires twice: a morning heads-up naming the day's workout and "Ready to start your workout? Tap me and log it!"
+// at their time, both opening the workout logger. Only on days their program has a workout (when it has days set at all),
+// and not on a day they have a session with Max (that one has its own reminders from the CRM).
+// ---------------------------------------------------------------------------
+
+function clock12_(minutes) {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return (h % 12 === 0 ? 12 : h % 12) + ":" + ("0" + m).slice(-2) + (h < 12 ? " AM" : " PM");
+}
+
+function hasMaxSessionToday_(slug, today) {
+  try {
+    return readRows_("pushOutbox").some((r) => String(r.to) === slug && (String(r.kind) === "session" || String(r.kind) === "start") && String(r.send_at).slice(0, 10) === today);
+  } catch (err) {
+    return false;
+  }
+}
+
+/** The notices for the due Training firings of one person today ([] on a rest day or a day with Max). */
+function trainNotices_(slug, due, prefs, today) {
+  if (!due.length) return [];
+  let names = [];
+  try {
+    const program = programFor_(slug);
+    if (programHasDays_(program)) {
+      names = scheduledOn_(program, today);
+      if (!names.length) return []; // a rest day in their program
+    }
+  } catch (err) {
+    names = [];
+  }
+  if (hasMaxSessionToday_(slug, today)) return [];
+  const url = "https://maxfit.now/workout/?id=" + encodeURIComponent(slug);
+  const at = clock12_(toMinutes_(prefs.rules.train.time));
+  const what = names.length ? names.join(" + ") : "a workout";
+  return due.map((d) =>
+    d.kind === "trainday"
+      ? { title: "Training today", body: "Hey! You've got " + what + " later at " + at + ".", url: url, tag: "trainday" }
+      : { title: "Training time", body: "Ready to start your workout? Tap me and log it!", url: url, tag: "train" }
+  );
 }
