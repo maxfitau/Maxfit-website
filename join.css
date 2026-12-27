@@ -88,7 +88,7 @@
   display: none;
 }
 
-/* 2026-12-13: Mobile and Gloves ticks, and the suburb that shows with Mobile. */
+/* 2026-12-13: Mobile tick (the Gloves tick was removed 2026-12-27), and the suburb that shows with Mobile. */
 .join__field[hidden] { display: none; }
 
 .join__check {
@@ -111,4 +111,48 @@
   height: 22px;
   flex: none;
   accent-color: #e00000;
+}
+
+/* 2026-12-27 (Max): the join form's type matches the landing page (index.html /
+   styles.css), so it reads like the review form there: light Barlow Condensed
+   uppercase for headings, labels and the button, regular Barlow for what you
+   type. Scoped to .join--site so signup.html (which shares this file) is
+   unchanged. */
+.join--site .join__title {
+  font-weight: 400;
+  letter-spacing: 0.5px;
+  line-height: 1;
+}
+
+.join--site .card__tag {
+  font-weight: 400;
+  font-size: 0.78rem;
+  letter-spacing: 3px;
+  text-transform: uppercase;
+}
+
+.join--site .card__label {
+  font-weight: 400;
+  font-size: 0.8rem;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.join--site .picker__input,
+.join--site .join__check,
+.join--site .join__referral {
+  font-family: var(--font-body);
+  font-weight: 400;
+}
+
+.join--site .picker__input::placeholder {
+  color: var(--dim);
+  opacity: 0.8;
+}
+
+.join--site .checkin__confirm,
+.join--site .checkin__success-title {
+  font-weight: 400;
+  letter-spacing: 1px;
 }

@@ -48,7 +48,6 @@ const els = {
   interest: document.getElementById("joinInterest"),
   partnerField: document.getElementById("joinPartnerField"),
   mobile: document.getElementById("joinMobile"),
-  gear: document.getElementById("joinGear"),
   suburbField: document.getElementById("joinSuburbField"),
   suburb: document.getElementById("joinSuburb"),
   partner: document.getElementById("joinPartner"),
@@ -135,7 +134,7 @@ els.form.addEventListener("submit", async (event) => {
         goals,
         interest: els.interest.value,
         partnerName: els.interest.value === "duo" ? els.partner.value.trim() : "",
-        extras: [els.mobile.checked ? "mobile" : "", els.gear.checked ? "gear" : ""].filter(Boolean),
+        extras: els.mobile.checked ? ["mobile"] : [], // "gear" tick removed 2026-12-27 (Max); the backend still reads it on old leads
         suburb: els.mobile.checked ? els.suburb.value.trim() : "",
         referralCode,
         src: sourceTag(),
