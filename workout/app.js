@@ -578,6 +578,66 @@ async function postSession(draft) {
   }
 }
 
+/**
+ * Marks a draft as finished (they tapped Finish Workout) or takes the mark off (Back to workout), without
+ * counting it as a change: `rev` stays the same, so a save already on its way still marks it sent. A
+ * finished draft is never shown as "in progress" (card/bottom-nav.js activeWorkout), and one that is
+ * still unsent goes to the sheet on the next open of this page (flushOldDrafts). 2026-12-30: the
+ * "… in progress" bar used to stay on every screen all day after Finish, sitting over Fuel's Log food.
+ */
+function markDraftFinished_(key, finished) {
+  const draft = readDraft(key);
+  if (!draft) return;
+  const next = { ...draft };
+  if (finished) next.finished = true;
+  else delete next.finished;
+  writeDraft(key, next);
+}
+
+/**
+ * Leaving the review screen without Save & Close (the bottom nav, the back arrow, closing the app): they
+ * said they'd finished, so the session goes anyway. A beacon still gets sent while the page closes. Its
+ * answer can't be read, so the draft stays unsent (and finished) and the next open of this page sends it
+ * again; the sheet replaces that day's rows, so the second send changes nothing.
+ */
+function sendFinishedOnLeave_(ctx) {
+  if (!ctx || ctx.dead || !ctx.reviewOpen) return;
+  const draft = readDraft(ctx.draftKey);
+  if (!draft || !draft.pending || !Array.isArray(draft.sets) || !draft.sets.length) return;
+  if (ctx.beaconRev === draft.rev) return;
+  try {
+    const body = JSON.stringify({
+      action: "saveWorkoutSession",
+      clientSlug: draft.clientSlug,
+      workoutName: draft.workoutName,
+      date: draft.date,
+      sets: draft.sets,
+      notes: draft.notes || "",
+    });
+    const sent = navigator.sendBeacon && navigator.sendBeacon(maxfitApiUrl(), new Blob([body], { type: "text/plain;charset=utf-8" }));
+    if (!sent) fetch(maxfitApiUrl(), { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body, keepalive: true }).catch(() => {});
+    ctx.beaconRev = draft.rev;
+    if (ctx.isToday && !coachMode) localStorage.setItem(WORKOUT_COMPLETE_STORAGE_KEY, todayString());
+  } catch (err) {
+    // The draft is still on the phone, marked finished; the next open of the workout page sends it.
+  }
+}
+
+/** The same, when they leave the review screen inside this page (the back arrow to the list, another workout, another date): an ordinary send. */
+function sendFinishedInBackground_(ctx) {
+  if (!ctx || ctx.dead || !ctx.reviewOpen) return;
+  ctx.reviewOpen = false;
+  const draft = readDraft(ctx.draftKey);
+  if (!draft || !draft.pending || !Array.isArray(draft.sets) || !draft.sets.length) return;
+  postSession(draft).then(() => {
+    const latest = readDraft(ctx.draftKey);
+    if (latest && latest.rev === draft.rev) writeDraft(ctx.draftKey, { ...latest, pending: false });
+    if (ctx.isToday && !coachMode) localStorage.setItem(WORKOUT_COMPLETE_STORAGE_KEY, todayString());
+  }).catch(() => {
+    // Still on the phone, marked finished: the next open of this page sends it.
+  });
+}
+
 const DRAFT_KEEP_MS = 14 * 24 * 60 * 60 * 1000; // sent drafts are kept this long, then cleaned up
 
 /**
@@ -597,7 +657,9 @@ async function flushOldDrafts(todayStr) {
       removeDraft(key); // empty, unreadable, or written by an older schema (see readDraft)
       continue;
     }
-    if (draft.date === todayStr) continue;
+    // Today's sessions are still being trained, except one they already tapped Finish on and never got
+    // a clean Save & Close for (they left the review screen, or the save timed out): that one goes now.
+    if (draft.date === todayStr && !draft.finished) continue;
 
     if (draft.pending && Array.isArray(draft.sets) && draft.sets.length) {
       try {
@@ -3265,6 +3327,8 @@ function onFinishTapped_(ctx) {
     flashStatus("Tap the tick on the sets you've done first, then Finish Workout.", true);
     return;
   }
+  ctx.reviewOpen = true;
+  markDraftFinished_(ctx.draftKey, true);
   showReview_(ctx, unfinished);
 }
 
@@ -3430,6 +3494,8 @@ function showReview_(ctx, unfinished) {
       ctx.workoutNotesEl.value = notesInput.value;
       ctx.notesInput = ctx.workoutNotesEl;
     }
+    ctx.reviewOpen = false;
+    markDraftFinished_(ctx.draftKey, false);
     els.review.hidden = true;
     els.list.hidden = false;
     if (ctx.isToday && !coachMode && ctx.finalElapsed !== undefined) {
@@ -3555,6 +3621,7 @@ async function doSaveAndClose_(ctx, btn, warning, unfinished) {
 
     const latest = readDraft(ctx.draftKey);
     if (latest && latest.rev === draft.rev) writeDraft(ctx.draftKey, { ...latest, pending: false });
+    ctx.reviewOpen = false; // sent: nothing left to send on the way out
 
     // The date was changed (or they went back) while this was sending — the
     // draft above is already marked sent, but this screen isn't theirs anymore.
@@ -4065,6 +4132,7 @@ function renderWorkout(shared, workoutName, exercises, opts) {
   const { clientSlug, setRows, setCol, startingWeights, exerciseNameOptions } = shared;
   const dateStr = shared.date;
   const isToday = dateStr === sydneyDateStr();
+  sendFinishedInBackground_(shared.currentCtx);
   if (shared.currentCtx) shared.currentCtx.dead = true; // whatever was on screen before is finished with
   shared.current = { workoutName, exercises, opts };
   // Abs that move for recovery (2026-12-21): only how this day is shown and logged; the program itself never changes.
@@ -4171,6 +4239,7 @@ function renderWorkout(shared, workoutName, exercises, opts) {
       pending: sets.length > 0,
       updatedAt: Date.now(),
     };
+    if (ctx.reviewOpen) next.finished = true; // a note typed on the review screen doesn't reopen it
     writeDraft(key, next);
     return next;
   };
@@ -4486,6 +4555,7 @@ async function saveSimpleSession_(shared, workoutName, sets, notes) {
     notes: notes || "",
     rev: (previous ? previous.rev || 0 : 0) + 1,
     pending: true,
+    finished: true, // a whole run / walk log, never "in progress" (a failed send goes on the next open)
     updatedAt: Date.now(),
   };
   writeDraft(key, draft);
@@ -5083,6 +5153,7 @@ function openNamedWorkout_(shared, name) {
 
 function showPicker(shared) {
   const { workoutGroups, workoutNames } = shared;
+  sendFinishedInBackground_(shared.currentCtx);
   if (shared.currentCtx) shared.currentCtx.dead = true;
   shared.current = null;
   shared.currentCtx = null;
@@ -5366,7 +5437,10 @@ async function init() {
 // A refresh, or the phone dropping the page in the background: numbers typed but not ticked come back too.
 let openShared_ = null;
 window.addEventListener("pagehide", () => {
-  if (openShared_ && openShared_.currentCtx && !openShared_.currentCtx.dead) stashTyped_(openShared_.currentCtx);
+  if (openShared_ && openShared_.currentCtx && !openShared_.currentCtx.dead) {
+    stashTyped_(openShared_.currentCtx);
+    sendFinishedOnLeave_(openShared_.currentCtx);
+  }
 });
 
 // The version number used to be printed at the bottom of the page; clients don't need it, so it's hidden (APP_VERSION stays for debugging).

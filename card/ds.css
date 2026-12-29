@@ -159,6 +159,9 @@ html[data-theme] body.has-nav {
 
 html[data-theme] body.has-resume {
   padding-bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 96px);
+  /* Room the "… in progress" bar takes above the nav (its 56px + a gap each side). Anything else pinned
+     above the nav (Fuel's Log food) adds this, so the bar never sits on top of it (2026-12-30). */
+  --resume-h: calc(56px + 2 * var(--s2));
 }
 
 html[data-theme] body main.card {
@@ -385,17 +388,18 @@ html[data-theme] .bottom-nav__item:active {
 /* "Workout in progress" bar, above the nav on every other screen */
 .resume-bar {
   position: fixed;
+  box-sizing: border-box;
+  height: 56px; /* fixed, so --resume-h above is always its real height */
   left: 50%;
   bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + var(--s2));
   transform: translateX(-50%);
   z-index: 29;
   width: calc(100% - 32px);
   max-width: calc(var(--page-max) - 32px);
-  min-height: 56px;
   display: flex;
   align-items: center;
   gap: var(--s3);
-  padding: var(--s2) var(--s3) var(--s2) var(--s4);
+  padding: 0 var(--s3) 0 var(--s4);
   background: var(--red);
   color: var(--on-red);
   border-radius: var(--radius-sm);

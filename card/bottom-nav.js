@@ -329,7 +329,8 @@
         const key = localStorage.key(i);
         if (!key || key.indexOf(`maxfitWorkoutDraft|${clean}|`) !== 0) continue;
         const draft = JSON.parse(localStorage.getItem(key));
-        if (!draft || draft.schema !== 2 || !draft.pending || draft.date !== today) continue;
+        // A finished one (they tapped Finish Workout) is done, even while its send is still to come.
+        if (!draft || draft.schema !== 2 || !draft.pending || draft.finished || draft.date !== today) continue;
         if (!Array.isArray(draft.sets) || !draft.sets.length || /^mix it up:/i.test(draft.workoutName)) continue;
         if (!best || (draft.updatedAt || 0) > best.updatedAt) best = { name: draft.workoutName, sets: draft.sets.length, updatedAt: draft.updatedAt || 0 };
       }
