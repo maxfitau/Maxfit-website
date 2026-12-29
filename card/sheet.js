@@ -31,7 +31,7 @@ function gvizCsvUrl_(sheetName) {
 // actions (saving a workout, the coach builder, gyms, adding an exercise) post
 // there too, through maxfitApiUrl(). Until MAXFIT_API_URL holds the real
 // project URL, everything still goes to Google exactly as before.
-const MAXFIT_API_URL = "https://YOUR-PROJECT-REF.supabase.co/functions/v1/maxfit-api";
+const MAXFIT_API_URL = "https://udvyneloqbbhkebummrt.supabase.co/functions/v1/maxfit-api";
 const SUPABASE_TABS_ = ["Exercises", "Workout Exercises", "Logged Sets", "Gyms", "Mix It Up", "Week Choices"];
 const APPS_SCRIPT_CRM_URL_ = "https://script.google.com/macros/s/AKfycbya8dm8g5eC4ldAbNYmMCccDCZ6K7encj_q4IzXtKMOpd007RMYhnR3_PJ2eL2gjVDQ/exec";
 

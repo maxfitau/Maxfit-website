@@ -317,7 +317,7 @@ check("JSON read keeps dates", json.rows.length > 0 && json.rows.every((r) => r[
 
 // ---- card/sheet.js reading through the function (URL building + parsing), with the real project URL filled in ----
 {
-  const src = readFileSync(join(root, "card/sheet.js"), "utf8").replace("https://YOUR-PROJECT-REF.supabase.co/functions/v1/maxfit-api", "https://test-ref.supabase.co/functions/v1/maxfit-api");
+  const src = readFileSync(join(root, "card/sheet.js"), "utf8").replace(/https:\/\/[a-zA-Z0-9-]+\.supabase\.co\/functions\/v1\/maxfit-api/, "https://test-ref.supabase.co/functions/v1/maxfit-api");
   const asked = [];
   const ctx = vm.createContext({
     console, URL, encodeURIComponent,
@@ -345,7 +345,7 @@ check("JSON read keeps dates", json.rows.length > 0 && json.rows.every((r) => r[
   check("sheet.js reads Mix It Up (empty here, no tab yet)", Array.isArray(mix.rows), JSON.stringify(mix.col));
   // Not set up yet: everything stays on Google.
   const ctx2 = vm.createContext({ console, URL, encodeURIComponent, fetch: async (url) => ({ ok: true, text: async () => (asked.push(url), "") }) });
-  vm.runInContext(readFileSync(join(root, "card/sheet.js"), "utf8"), ctx2);
+  vm.runInContext(readFileSync(join(root, "card/sheet.js"), "utf8").replace(/https:\/\/[a-zA-Z0-9-]+\.supabase\.co\/functions\/v1\/maxfit-api/, "https://YOUR-PROJECT-REF.supabase.co/functions/v1/maxfit-api"), ctx2);
   check("before the URL is filled in, sheet.js still uses Google", /script\.google\.com/.test(vm.runInContext("maxfitApiUrl()", ctx2)) && /docs\.google\.com/.test(vm.runInContext("gvizCsvUrl_('Logged Sets')", ctx2)));
 }
 
