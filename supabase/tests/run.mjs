@@ -205,7 +205,6 @@ check("dates, times and numbers land in their own columns", typed.n === extraRow
 // ---- The same copy, the way Apps Script's copyTrainingToSupabase() really sends it ----
 const props = ref.g.PropertiesService.getScriptProperties();
 props.setProperty("MAXFIT_SUPABASE_URL", "https://test-ref.supabase.co/functions/v1/maxfit-api");
-props.setProperty("MAXFIT_IMPORT_SECRET", "0123456789abcdef0123");
 let sent = null;
 ref.g.UrlFetchApp.fetch = (url, opts) => {
   sent = { url, opts };
@@ -214,7 +213,13 @@ ref.g.UrlFetchApp.fetch = (url, opts) => {
 const copyMsg = ref.b.run("copyTrainingToSupabase()");
 check("copyTrainingToSupabase posts to the function", sent && sent.url === "https://test-ref.supabase.co/functions/v1/maxfit-api" && /^Copied to Supabase/.test(copyMsg), copyMsg);
 const sentBody = JSON.parse(sent.opts.payload);
-check("the copy carries the secret and the training tabs", sentBody.action === "importTabs" && sentBody.secret === "0123456789abcdef0123" && sentBody.tabs.map((t) => t.name).join(",") === TAB_NAMES.filter((n) => refTab(ref, n)).join(","), sentBody.tabs.map((t) => t.name).join(","));
+check("the copy carries a one-time code, the coach PIN and no secret", /^[0-9a-f-]{36}$/i.test(sentBody.nonce) && sentBody.staffPin === PIN && sentBody.secret === undefined);
+const nonceAsk = (n, a) => JSON.parse(ref.b.run("doGet")({ parameter: { supabaseNonce: n, action: a } }).getContent());
+check("Apps Script won't vouch for the code under another action", nonceAsk(sentBody.nonce, "rollUpOldSets").ok === false);
+check("Apps Script vouches for its own code once", nonceAsk(sentBody.nonce, "importTabs").ok === true && nonceAsk(sentBody.nonce, "importTabs").ok === false);
+check("Apps Script won't vouch for a made-up code", nonceAsk("00000000-0000-0000-0000-000000000000", "importTabs").ok === false && nonceAsk("junk", "importTabs").ok === false);
+check("a plain GET still gives the version", /running/.test(JSON.parse(ref.b.run("doGet")({ parameter: {} }).getContent()).message));
+check("the copy carries the training tabs", sentBody.action === "importTabs" && sentBody.tabs.map((t) => t.name).join(",") === TAB_NAMES.filter((n) => refTab(ref, n)).join(","), sentBody.tabs.map((t) => t.name).join(","));
 await core.importTabs(sql, sentBody.tabs);
 await compareAll(sql, ref, "after the Apps Script copy");
 
@@ -232,7 +237,7 @@ check("Apps Script passes a training action to Supabase", JSON.parse(fwd).via ==
 sent = null;
 ref.b.doPost({ postData: { contents: JSON.stringify({ action: "checkGroceryCode", code: "x" }) } });
 check("Apps Script keeps everything else", sent === null);
-check("the weekly roll-up runs on Supabase", ref.b.rollUpOldSets() === "Rolled up on Supabase." && JSON.parse(sent.opts.payload).secret === "0123456789abcdef0123");
+check("the weekly roll-up runs on Supabase", ref.b.rollUpOldSets() === "Rolled up on Supabase." && !!JSON.parse(sent.opts.payload).nonce);
 ["MAXFIT_TRAINING_ON_SUPABASE", "MAXFIT_SUPABASE_URL", "MAXFIT_IMPORT_SECRET"].forEach((k) => props.deleteProperty(k));
 ref.g.UrlFetchApp.fetch = () => { throw new Error("no outside calls in the reference"); };
 

@@ -191,3 +191,12 @@ revoke all on all tables in schema maxfit from public, anon, authenticated;
 revoke all on all sequences in schema maxfit from public, anon, authenticated;
 alter default privileges in schema maxfit revoke all on tables from public, anon, authenticated;
 alter default privileges in schema maxfit revoke all on sequences from public, anon, authenticated;
+
+-- Settings Apps Script sends over (2026-12-30): the coach PIN, so nobody types a secret into Supabase.
+create table if not exists maxfit.settings (
+  key text primary key,
+  value text not null,
+  updated_at timestamptz not null default now()
+);
+alter table maxfit.settings enable row level security;
+revoke all on maxfit.settings from public, anon, authenticated;
