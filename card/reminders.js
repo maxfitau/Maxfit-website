@@ -1,5 +1,5 @@
 /*
- * MaxFit Fuel: reminders and push notifications (2026-12-16).
+ * MaxFit Fuel: reminders and push notifications (2026-12-16; notices from Max's CRM added 2026-12-25).
  *
  * Each person decides everything: which reminders, what time, which days, how often. The choices
  * live on the server (Reminders tab) and a 5-minute trigger sends what's due as a push notification
@@ -24,23 +24,50 @@ const Reminders = (function () {
     dinner: "Dinner",
     snack: "Snacks",
     weighin: "Weigh-in",
-    train: "Training",
+    train: "My own workouts",
     water: "Water",
     wrap: "Day wrap-up",
   };
   const GROUPS = [
     { title: "Meals", note: "A nudge to log it. Skipped if you already have.", kinds: ["breakfast", "lunch", "dinner", "snack"] },
-    { title: "Body and training", note: "", kinds: ["weighin", "train"] },
+    { title: "Body and training", note: "My own workouts: a heads-up in the morning and \"ready to start?\" at your time, on days your program has a workout.", kinds: ["weighin", "train"] },
     { title: "Habits", note: "", kinds: ["water", "wrap"] },
   ];
+  // Notices from the CRM (2026-12-25): no time or days, just on or off. Which ones a person sees comes from the server
+  // (remindersGet "notices"): Max gets his four; a client gets theirs only once Max has switched client notices on.
+  const NOTICE_LABELS = {
+    booking: "New bookings and cancellations",
+    signup: "New sign-ups and leads",
+    payment: "Payments",
+    morning: "Today's sessions, at 5am",
+    booked: "When a session is booked for you",
+    session: "The morning of a session with Max",
+    start: "When a session with Max starts",
+    low: "When you're down to your last session",
+  };
   const DAYS = [["mon", "Mon"], ["tue", "Tue"], ["wed", "Wed"], ["thu", "Thu"], ["fri", "Fri"], ["sat", "Sat"], ["sun", "Sun"]];
   const DEFAULT_TIME = { breakfast: "07:30", lunch: "12:30", dinner: "18:30", snack: "15:30", weighin: "07:00", train: "16:00", wrap: "20:30" };
 
   // Turning notifications on with nothing chosen would mean nothing is ever sent, so it starts with these (all editable, all switchable off).
   const STARTER = ["breakfast", "lunch", "dinner"];
 
-  function anyRuleOn(prefs) {
-    return !!prefs && Object.keys(KIND_LABELS).some((k) => prefs.rules && prefs.rules[k] && prefs.rules[k].on);
+  function anyRuleOn(prefs, noticeKinds) {
+    if (!prefs) return false;
+    const notice = (noticeKinds || []).some((k) => prefs.notices && prefs.notices[k]);
+    return notice || Object.keys(KIND_LABELS).some((k) => prefs.rules && prefs.rules[k] && prefs.rules[k].on);
+  }
+
+  function noticesHtml(kinds, prefs) {
+    if (!kinds || !kinds.length) return "";
+    const coach = kinds.indexOf("booking") >= 0;
+    const rows = kinds
+      .map((k) => `<div class="rm-rule ${prefs.notices && prefs.notices[k] ? "is-on" : ""}"><label class="fuel-toggle rm-head">${esc(NOTICE_LABELS[k] || k)} <input type="checkbox" data-rm-notice="${esc(k)}" ${prefs.notices && prefs.notices[k] ? "checked" : ""} /></label></div>`)
+      .join("");
+    const title = coach ? "Your clients" : "From Max";
+    const note = coach
+      ? "Sent as they happen. Between 9pm and 5am they wait until morning."
+      : "About your sessions with Max. Nothing about food or weight. Switch off any you don't want.";
+    return `<section class="rm-group" aria-label="${esc(title)}"><h3 class="rm-group__title">${esc(title)}</h3><p class="rm-hint">${esc(note)}</p>${rows}</section>`;
   }
 
   function applyStarter(prefs) {
@@ -217,7 +244,7 @@ const Reminders = (function () {
       return `<div class="fuel-panel rm-status"><p class="fuel-empty">Notifications are turned off for MaxFit on this phone. Turn them on in your phone's settings, then come back here.</p></div>`;
     }
     if (s.phone) {
-      const none = !anyRuleOn(s.prefs);
+      const none = !anyRuleOn(s.prefs, s.noticeKinds);
       const starterWords = STARTER.map((k) => `${KIND_LABELS[k]} ${DEFAULT_TIME[k]}`).join(", ");
       return `<div class="fuel-panel rm-status">
         <p class="rm-ok">Notifications are on for this phone.</p>
@@ -235,7 +262,7 @@ const Reminders = (function () {
 
   function open(ctx) {
     const slug = MacroApi.identity().id;
-    const s = { prefs: null, phone: false, hideWeight: false, saveTimer: null, status: "" };
+    const s = { prefs: null, phone: false, hideWeight: false, noticeKinds: [], saveTimer: null, status: "" };
     ctx.openSheet(`<h2 class="fuel-sheet__title" id="fuelSheetTitle">Reminders</h2><p class="fuel-empty">Loading your reminders…</p>`);
 
     function paint(body) {
@@ -244,7 +271,7 @@ const Reminders = (function () {
       body.innerHTML = `<h2 class="fuel-sheet__title" id="fuelSheetTitle">Reminders</h2>
         <p class="rm-lead">You choose what you hear about, when, and how often. Turn notifications on for this phone, then switch on the reminders you want. Change it any time.</p>
         ${statusHtml(s)}
-        <label class="fuel-toggle rm-master">Reminders ${paused ? "(paused)" : ""} <input type="checkbox" data-rm-master ${p.on ? "checked" : ""} /></label>
+        <label class="fuel-toggle rm-master">All notifications ${paused ? "(paused)" : ""} <input type="checkbox" data-rm-master ${p.on ? "checked" : ""} /></label>
         <label class="rm-field rm-pause"><span>Pause for a while</span>
           <select class="fuel-input" data-rm-pause aria-label="Pause all reminders">
             <option value="">Not paused</option>
@@ -253,6 +280,7 @@ const Reminders = (function () {
             <option value="7">A week</option>
           </select></label>
         ${paused ? `<p class="rm-hint">Paused until the end of ${esc(p.pause_until)}.</p>` : ""}
+        ${noticesHtml(s.noticeKinds, p)}
         ${GROUPS.map(
           (g) => `<section class="rm-group" aria-label="${esc(g.title)}"><h3 class="rm-group__title">${esc(g.title)}</h3>
             ${g.note ? `<p class="rm-hint">${esc(g.note)}</p>` : ""}
@@ -308,6 +336,14 @@ const Reminders = (function () {
           queueSave();
           return;
         }
+        if (t.matches("[data-rm-notice]")) {
+          s.prefs.notices = s.prefs.notices || {};
+          s.prefs.notices[t.dataset.rmNotice] = t.checked;
+          const row = t.closest(".rm-rule");
+          if (row) row.classList.toggle("is-on", t.checked);
+          queueSave();
+          return;
+        }
         if (t.matches("[data-rm-pause]")) {
           s.prefs.pause_until = t.value ? plusDays(Number(t.value)) : "";
           queueSave();
@@ -347,7 +383,7 @@ const Reminders = (function () {
             await enable(cfg.vapidKey);
             s.phone = true;
             s.prefs = cfg.prefs;
-            if (!anyRuleOn(s.prefs)) {
+            if (!anyRuleOn(s.prefs, s.noticeKinds)) {
               applyStarter(s.prefs); // asking for notifications and picking nothing would send nothing
               s.starter = true;
               queueSave();
@@ -389,6 +425,7 @@ const Reminders = (function () {
       .then(async (cfg) => {
         s.prefs = cfg.prefs;
         s.hideWeight = !!cfg.hide_weight;
+        s.noticeKinds = Array.isArray(cfg.notices) ? cfg.notices.filter((k) => NOTICE_LABELS[k]) : [];
         s.phone = !!(await thisPhone()) && Notification.permission === "granted";
         const sel = () => document.querySelector("#fuelSheetBody");
         body = sel();

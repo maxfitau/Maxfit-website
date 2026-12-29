@@ -38,7 +38,7 @@ Until a stage moves, its part keeps running on Google exactly as before.
 ## Moving stage 1 (about 20 minutes, at a quiet time)
 
 Use the branch **`supabase-stage1-v2`**. It holds everything live on `main`
-as of 25 Dec 2026 (the A/B week picker, the Fuel days/cardio work with the
+as of 30 Dec 2026 (phone notifications and session reminders, the A/B week picker, the Fuel days/cardio work with the
 scale offer and shoes, the floating bar fix, the BinBright offer) plus stage 1. **Don't use the older
 `supabase-stage1-training` branch:** its Code.gs and Macros.gs would undo both.
 
@@ -67,7 +67,7 @@ with `npx supabase login`, and your BinBright project's **Project URL** and
    in a browser. It should say "MaxFit API (Supabase) is running."
 7. **Update the CRM Apps Script** (the one inside the CRM sheet: Extensions >
    Apps Script): paste `apps-script/Code.gs` from this branch (**`BACKEND_VERSION
-   2026-12-22s`**), Save. Project Settings > Script Properties > add:
+   2026-12-30s`**), Save. Project Settings > Script Properties > add:
    - `MAXFIT_SUPABASE_URL` = `https://YOUR_REFERENCE_ID.supabase.co/functions/v1/maxfit-api`
    - `MAXFIT_IMPORT_SECRET` = the string from step 4
 
@@ -85,7 +85,7 @@ with `npx supabase login`, and your BinBright project's **Project URL** and
     `MAXFIT_TRAINING_ON_SUPABASE` = `yes`.
 11. **Update Fuel** (the MaxFit Macros Apps Script project): paste
     `apps-script/macros/Macros.gs` from this branch (**`MACROS_VERSION
-    2026-12-25s`**), Save, add the Script Property `MAXFIT_SUPABASE_URL` (same
+    2026-12-30s`**), Save, add the Script Property `MAXFIT_SUPABASE_URL` (same
     URL as step 7), Deploy > Manage deployments > pencil > New version > Deploy.
     `MacrosCore.gs` is unchanged from what's live (core `20261222a`).
 12. **Check:** open your own workout page, save a set, and refresh. In the

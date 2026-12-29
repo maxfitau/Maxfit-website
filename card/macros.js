@@ -365,6 +365,7 @@
       else if (returnedSession && state.plan && state.plan.kind === "paid") toast(`${TIER_NAMES[tier()]} is on. Welcome!`);
       startFirstOpen();
       if (window.Reminders) Reminders.sync(MacroApi.identity().id); // keep this phone's notification sign-up current
+      openNotificationsFromLink();
     } catch (err) {
       if (err.code === "bad_key") {
         clearMeCache();
@@ -1033,6 +1034,13 @@
 
   function openReminders() {
     Reminders.open({ openSheet: openSheet, closeSheet: closeSheet, toast: toast });
+  }
+
+  /** The menu's Notifications row lands on #notifications: open the Reminders sheet (once Fuel has loaded), then go back to #fuel. */
+  function openNotificationsFromLink() {
+    if (window.location.hash !== "#notifications" || !window.Reminders || !state.loaded) return;
+    history.replaceState(null, "", window.location.pathname + window.location.search + "#fuel");
+    openReminders();
   }
 
   /** The same layout, empty, while the day loads. */
@@ -5098,9 +5106,15 @@
   // to mean tapping Profile could land back on Fuel. No in-page Card/Fuel
   // switcher any more either (2026-10-02): the bottom nav already does that.
   // Back from a Fuel checkout (?paid=, booking payments return to book.html) opens Fuel, so the payment is picked up straight away.
-  showTab(window.location.hash === "#fuel" || returnedSession ? "fuel" : "card");
+  // #notifications (the menu's Notifications row, 2026-12-27) opens Fuel, then its Reminders sheet once Fuel has loaded.
+  showTab(window.location.hash === "#fuel" || window.location.hash === "#notifications" || returnedSession ? "fuel" : "card");
   // Tapping Home or Fuel in the bottom nav while already on this page only changes the address after the #.
   window.addEventListener("hashchange", () => {
+    if (window.location.hash === "#notifications") {
+      if (els.panelFuel.hidden) showTab("fuel");
+      openNotificationsFromLink();
+      return;
+    }
     const fuel = window.location.hash === "#fuel";
     if (fuel === !els.panelFuel.hidden) return;
     closeSheet();
