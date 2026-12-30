@@ -8,7 +8,7 @@ Max French runs MaxFit, a personal-training business in Inner West Sydney with *
 - **Ask Max first** before touching the marketing site: `index.html`, `styles.css`, `script.js` (and the other root-level pages: `join.*`, `checkin.*`).
 - Don't touch `workout/` or `grocery/` unless Max asks.
 
-## Supabase, stage 2: a fast copy of Sessions Remaining (built 2026-12-30 on branch `supabase-stage2-clients-copy`, Code.gs `2026-12-30t`, not live yet)
+## Supabase, stage 2: a fast copy of Sessions Remaining (built 2026-12-30 on branch `supabase-stage2-clients-copy`, Code.gs `2026-12-30t`, **LIVE 2026-12-30 ~11:15**: CRM script v62 (rollback v61), triggers installed, first copy 14 rows, matched the sheet cell for cell)
 
 Max chose **"Keep the sheet"** (2026-12-30): the CRM Sheet stays the record and where he edits client balances, hours and prices (he won't use Supabase). So stage 2 only makes reading faster: Supabase table `maxfit.mirrors` (name, headers jsonb, rows jsonb, updated_at) holds a whole-tab copy of **Sessions Remaining** (display values, **Email column left out**). All writes still go to Apps Script.
 
