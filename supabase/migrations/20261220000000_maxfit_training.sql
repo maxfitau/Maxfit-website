@@ -200,3 +200,14 @@ create table if not exists maxfit.settings (
 );
 alter table maxfit.settings enable row level security;
 revoke all on maxfit.settings from public, anon, authenticated;
+
+-- Stage 2 (2026-12-30): fast copies of Sheets tabs that stay in Google (Max edits them there).
+-- Apps Script sends each one whole; the pages read it from here.
+create table if not exists maxfit.mirrors (
+  name text primary key,
+  headers jsonb not null,
+  rows jsonb not null,
+  updated_at timestamptz not null default now()
+);
+alter table maxfit.mirrors enable row level security;
+revoke all on maxfit.mirrors from public, anon, authenticated;

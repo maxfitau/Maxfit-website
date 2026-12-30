@@ -131,13 +131,23 @@ function isClientRow(row, col) {
 let sheetPromise;
 
 /** Fetches + parses the sheet once per page load; every caller shares the same result. */
+/** True once the site points at Supabase (the clients copy lives there too). */
+function clientsCopyOn_() {
+  return supabaseReady_();
+}
+
 function fetchSheet() {
   if (!sheetPromise) {
-    sheetPromise = fetch(SHEET_CSV_URL, { cache: "no-store" })
-      .then((res) => {
-        if (!res.ok) throw new Error("sheet fetch failed");
-        return res.text();
-      })
+    // Stage 2 (2026-12-30): a fast copy of Sessions Remaining on Supabase, kept up to date by the
+    // CRM Apps Script. The Sheet is still the record; if the copy is missing or old, read Google.
+    const fromGoogle = () => fetch(SHEET_CSV_URL, { cache: "no-store" }).then((res) => {
+      if (!res.ok) throw new Error("sheet fetch failed");
+      return res.text();
+    });
+    const fromCopy = () => fetch(maxfitApiUrl() + "?tab=" + encodeURIComponent("Sessions Remaining"), { cache: "no-store" })
+      .then((res) => (res.ok ? res.text() : Promise.reject(new Error("copy fetch failed"))))
+      .then((text) => (/(^|,)"?Name"?(,|$)/.test(text.split("\n")[0]) ? text : Promise.reject(new Error("no copy"))));
+    sheetPromise = (clientsCopyOn_() ? fromCopy().catch(fromGoogle) : fromGoogle())
       .then((text) => {
         const [header, ...rows] = parseCSV(text);
         const col = {

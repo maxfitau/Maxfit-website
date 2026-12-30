@@ -26,7 +26,11 @@ import { TAB_NAMES, TRAINING_ACTIONS } from "./tabs.js";
 import { SOURCE_HASH } from "./gas.generated.js";
 
 const READABLE_TABS = TAB_NAMES.filter((n) => n !== "Logged Sets Archive");
-const ADMIN_ACTIONS = ["importTabs", "rollUpOldSets", "previewSetRollup"];
+const ADMIN_ACTIONS = ["importTabs", "rollUpOldSets", "previewSetRollup", "mirrorTabs"];
+// Stage 2: tabs that stay in Google Sheets, copied here whole by Apps Script for fast reads.
+const MIRROR_TABS = ["Sessions Remaining"];
+// Apps Script re-sends at least every 30 minutes; an older copy is treated as missing so pages fall back to Google.
+const MIRROR_MAX_AGE_MS = 2 * 60 * 60 * 1000;
 const MAX_BODY = 30 * 1024 * 1024;
 // The CRM Apps Script web app (the same URL the pages use).
 const APPS_SCRIPT_URL = Deno.env.get("MAXFIT_APPS_SCRIPT_URL") || "https://script.google.com/macros/s/AKfycbya8dm8g5eC4ldAbNYmMCccDCZ6K7encj_q4IzXtKMOpd007RMYhnR3_PJ2eL2gjVDQ/exec";
@@ -105,10 +109,46 @@ async function savePin(pin: unknown) {
   pinCache = { value, at: Date.now() };
 }
 
+function csvCell(v: unknown) {
+  return '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"';
+}
+
+async function mirrorCsv(name: string) {
+  const rows = await db()`select headers, rows, updated_at from maxfit.mirrors where name = ${name}`;
+  if (!rows.length) return null;
+  const m = rows[0];
+  if (Date.now() - new Date(m.updated_at).getTime() > MIRROR_MAX_AGE_MS) return null;
+  const lines = [m.headers, ...m.rows].map((r: unknown[]) => r.map(csvCell).join(","));
+  return { csv: lines.join("\n"), updatedAt: new Date(m.updated_at).toISOString() };
+}
+
+async function saveMirrors(tabs: unknown) {
+  const out: Record<string, number> = {};
+  for (const t of Array.isArray(tabs) ? tabs : []) {
+    const tab = t as { name?: unknown; headers?: unknown; rows?: unknown };
+    const name = String(tab.name || "");
+    if (!MIRROR_TABS.includes(name) || !Array.isArray(tab.headers) || !Array.isArray(tab.rows)) continue;
+    const headers = tab.headers.map((h) => String(h == null ? "" : h));
+    const rows = tab.rows.filter(Array.isArray).map((r) => (r as unknown[]).map((v) => String(v == null ? "" : v)));
+    await db()`insert into maxfit.mirrors (name, headers, rows, updated_at)
+      values (${name}, ${db().json(headers)}, ${db().json(rows)}, now())
+      on conflict (name) do update set headers = excluded.headers, rows = excluded.rows, updated_at = now()`;
+    out[name] = rows.length;
+  }
+  return out;
+}
+
 async function handleGet(url: URL) {
   const tab = url.searchParams.get("tab");
   if (!tab) {
-    return json({ status: "ok", message: "MaxFit API (Supabase) is running.", stage: 1, code: SOURCE_HASH });
+    return json({ status: "ok", message: "MaxFit API (Supabase) is running.", stage: 2, code: SOURCE_HASH });
+  }
+  if (MIRROR_TABS.includes(tab)) {
+    const m = await mirrorCsv(tab);
+    if (!m) return json({ status: "error", message: "No recent copy of that tab." });
+    return new Response(m.csv, {
+      headers: { ...CORS, "Content-Type": "text/csv; charset=utf-8", "Cache-Control": "no-store", "X-Copy-Updated": m.updatedAt },
+    });
   }
   if (!READABLE_TABS.includes(tab)) return json({ status: "error", message: "Unknown tab." });
   const client = String(url.searchParams.get("client") || "").toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -135,6 +175,9 @@ async function handlePost(req: Request) {
       return json({ status: "unauthorized" });
     }
     if (payload.staffPin) await savePin(payload.staffPin);
+    if (action === "mirrorTabs") {
+      return json({ status: "success", counts: await saveMirrors(payload.tabs) });
+    }
     if (action === "importTabs") {
       const counts = await importTabs(db(), Array.isArray(payload.tabs) ? payload.tabs : []);
       return json({ status: "success", counts });

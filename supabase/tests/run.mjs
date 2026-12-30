@@ -238,6 +238,36 @@ sent = null;
 ref.b.doPost({ postData: { contents: JSON.stringify({ action: "checkGroceryCode", code: "x" }) } });
 check("Apps Script keeps everything else", sent === null);
 check("the weekly roll-up runs on Supabase", ref.b.rollUpOldSets() === "Rolled up on Supabase." && !!JSON.parse(sent.opts.payload).nonce);
+// ---- Stage 2: the clients copy Apps Script sends ----
+{
+  let mirrorBody = null, posts = 0;
+  ref.g.UrlFetchApp.fetch = (url, opts) => {
+    posts++;
+    mirrorBody = JSON.parse(opts.payload);
+    return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ status: "success", counts: { "Sessions Remaining": 1 } }) };
+  };
+  ["MAXFIT_MIRROR_DIGEST", "MAXFIT_MIRROR_AT"].forEach((k) => props.deleteProperty(k));
+  const first = ref.b.run("pushClientsMirror_(false)");
+  const sr = ref.b.run("getSheetByGid_(SESSIONS_SHEET_GID)").getDataRange().getDisplayValues();
+  const t = mirrorBody && mirrorBody.tabs && mirrorBody.tabs[0];
+  check("the clients copy goes as mirrorTabs with a one-time code", mirrorBody && mirrorBody.action === "mirrorTabs" && /^[0-9a-f-]{36}$/i.test(mirrorBody.nonce) && /^Sent /.test(first), first);
+  check("the clients copy is Sessions Remaining, every row, without Email", t && t.name === "Sessions Remaining" && t.rows.length === sr.length - 1 && !t.headers.some((h) => /^email$/i.test(h)) && t.headers.length === sr[0].filter((h) => !/^email$/i.test(String(h).trim())).length, t ? t.headers.join("|") : "none");
+  check("an unchanged copy isn't sent again", ref.b.run("pushClientsMirror_(false)") === "No change." && posts === 1);
+  check("force sends it anyway", /^Sent /.test(ref.b.run("pushClientsMirror_(true)")) && posts === 2);
+  ref.g.UrlFetchApp.fetch = () => { throw new Error("network down"); };
+  check("a failed send never throws", /^Not sent/.test(ref.b.run("pushClientsMirror_(true)")));
+  props.deleteProperty("MAXFIT_SUPABASE_URL");
+  check("no Supabase address, nothing sent", /isn't set/.test(ref.b.run("pushClientsMirror_(true)")));
+  props.setProperty("MAXFIT_SUPABASE_URL", "https://test-ref.supabase.co/functions/v1/maxfit-api");
+  posts = 0;
+  ref.g.UrlFetchApp.fetch = (url, opts) => { posts++; return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ status: "success" }) }; };
+  props.deleteProperty("MAXFIT_TRAINING_ON_SUPABASE");
+  ["MAXFIT_MIRROR_DIGEST", "MAXFIT_MIRROR_AT"].forEach((k) => props.deleteProperty(k));
+  ref.b.doPost({ postData: { contents: JSON.stringify({ action: "checkGroceryCode", code: "x" }) } });
+  check("an action that doesn't touch clients sends no copy", posts === 0);
+  ref.b.doPost({ postData: { contents: JSON.stringify({ action: "setClientStatus", pin: PIN, slug: "nobody", client: "Yes" }) } });
+  check("a clients action sends the copy straight after", posts === 1, String(posts));
+}
 ["MAXFIT_TRAINING_ON_SUPABASE", "MAXFIT_SUPABASE_URL", "MAXFIT_IMPORT_SECRET"].forEach((k) => props.deleteProperty(k));
 ref.g.UrlFetchApp.fetch = () => { throw new Error("no outside calls in the reference"); };
 
@@ -347,6 +377,19 @@ check("JSON read keeps dates", json.rows.length > 0 && json.rows.every((r) => r[
   const ctx2 = vm.createContext({ console, URL, encodeURIComponent, fetch: async (url) => ({ ok: true, text: async () => (asked.push(url), "") }) });
   vm.runInContext(readFileSync(join(root, "card/sheet.js"), "utf8").replace(/https:\/\/[a-zA-Z0-9-]+\.supabase\.co\/functions\/v1\/maxfit-api/, "https://YOUR-PROJECT-REF.supabase.co/functions/v1/maxfit-api"), ctx2);
   check("before the URL is filled in, sheet.js still uses Google", /script\.google\.com/.test(vm.runInContext("maxfitApiUrl()", ctx2)) && /docs\.google\.com/.test(vm.runInContext("gvizCsvUrl_('Logged Sets')", ctx2)));
+  // Stage 2: fetchSheet reads the clients copy, and falls back to Google when there's none.
+  {
+    const asked3 = [];
+    const ctx3 = vm.createContext({ console, URL, encodeURIComponent, fetch: async (url) => { asked3.push(url); return { ok: true, text: async () => (/supabase/.test(url) ? '"Name","1 on 1 Remaining"\n"Sam Taylor","4"' : '"Name","1 on 1 Remaining"\n"Sam Taylor","9"') }; } });
+    vm.runInContext(src, ctx3);
+    const sh = await vm.runInContext("fetchSheet()", ctx3);
+    check("fetchSheet reads the clients copy from Supabase", sh.rows[0][1] === "4" && asked3.length === 1 && /tab=Sessions%20Remaining/.test(asked3[0]), JSON.stringify(asked3));
+    const asked4 = [];
+    const ctx4 = vm.createContext({ console, URL, encodeURIComponent, fetch: async (url) => { asked4.push(url); return { ok: true, text: async () => (/supabase/.test(url) ? '{"status":"error","message":"No recent copy of that tab."}' : '"Name","1 on 1 Remaining"\n"Sam Taylor","9"') }; } });
+    vm.runInContext(src, ctx4);
+    const sh4 = await vm.runInContext("fetchSheet()", ctx4);
+    check("with no recent copy, fetchSheet falls back to the Google sheet", sh4.rows[0][1] === "9" && asked4.length === 2 && /docs\.google\.com/.test(asked4[1]), JSON.stringify(asked4));
+  }
 }
 
 // ---- Weekly roll-up ----
